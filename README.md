@@ -56,6 +56,14 @@ F:\project\fireredasr\.venv\Scripts\python.exe -m pip install "pyinstaller>=6,<7
 
 脚本生成 PyInstaller `onedir` 目录，保留 `FireRedASR2S-GUI.exe` 与 `_internal`；不会把 `pretrained_models`、`.pth.tar` 或 `.safetensors` 打进包。构建末尾会运行 `--runtime-check`，验证 Torch、FireRedASR2S、Qwen2/BERT、ModelScope、Hugging Face 和内置 FFmpeg 均可导入。
 
+如果需要安装向导，可在 onedir 发布目录生成 MSI：
+
+```powershell
+.\build_installer.ps1 -ReleaseRoot D:\FireRedASR2S-GUI-Release\FireRedASR2S-GUI -OutputRoot D:\FireRedASR2S-GUI-Installer
+```
+
+MSI 与同目录的 `data*.cab` 组成完整安装包；安装程序提供安装目录选择、开始菜单/桌面快捷方式和卸载入口。所有分卷必须保持同目录，`INSTALLER-SHA256.txt` 可用于校验完整性。
+
 ## 页面说明
 
 ### 模型
