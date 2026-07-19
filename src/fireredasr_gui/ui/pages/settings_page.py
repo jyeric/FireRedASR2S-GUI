@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from pathlib import Path
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -73,10 +73,14 @@ class SettingsPage(QWidget):
         root.addWidget(title)
         root.addWidget(description)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        content = QWidget()
-        self.content_layout = QVBoxLayout(content)
+        self.settings_scroll = QScrollArea()
+        self.settings_scroll.setObjectName("settingsScroll")
+        self.settings_scroll.setWidgetResizable(True)
+        self.settings_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.settings_content = QWidget()
+        self.settings_content.setObjectName("settingsContent")
+        self.settings_content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.content_layout = QVBoxLayout(self.settings_content)
         self.content_layout.setContentsMargins(2, 4, 8, 8)
 
         grouped: dict[str, list[ParameterSpec]] = defaultdict(list)
@@ -99,8 +103,8 @@ class SettingsPage(QWidget):
             self.advanced_groups.append(group)
             self.content_layout.addWidget(group)
         self.content_layout.addStretch(1)
-        scroll.setWidget(content)
-        root.addWidget(scroll, 1)
+        self.settings_scroll.setWidget(self.settings_content)
+        root.addWidget(self.settings_scroll, 1)
 
         buttons = QHBoxLayout()
         reset = QPushButton("恢复官方默认值")
@@ -117,6 +121,7 @@ class SettingsPage(QWidget):
         group = QGroupBox(title)
         form = QFormLayout(group)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         for spec in specs:
             control = self._make_control(spec)
             control.setToolTip(f"{spec.key}\n{spec.description}")

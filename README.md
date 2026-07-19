@@ -68,7 +68,7 @@ F:\project\fireredasr\.venv\Scripts\python.exe
 
 “自动”设备模式在显存低于 12 GB 时会自动把 LID/Punc 放到 CPU，只让 ASR/VAD 使用 GPU；选择明确的 CUDA 模式才会按高级设置尝试把所有已勾选模块放入 GPU。
 
-模型页会突出显示 ASR 精度，可明确选择 FP32、FP16、BF16，或选择“自动半精度”。自动模式与官方实现一致：GPU 支持 BF16 时优先 BF16，否则使用 FP16；CPU 模式会回退到 FP32。精度只改变 ASR 模型的 CUDA 表示，VAD/LID/Punc 和模型加载阶段的 CPU 内存不随之减半。
+模型页会突出显示 ASR 精度，可明确选择 FP32、FP16、BF16，或选择“自动半精度”。自动模式与官方实现一致：GPU 支持 BF16 时优先 BF16，否则使用 FP16；CPU 模式会回退到 FP32。精度只改变 ASR 模型的 CUDA 表示，VAD/LID/Punc 和模型加载阶段的 CPU 内存不随之减半。模型页使用响应式纵向滚动布局，在非最大化或最小支持窗口尺寸下会滚动内容，不会再压扁精度说明、模型表格或下载区域。
 
 ### 转写任务
 
@@ -82,7 +82,7 @@ F:\project\fireredasr\.venv\Scripts\python.exe
 
 ### 设置
 
-基础区直接显示设备、模型类型和 ASR 目录。高级区折叠包含全部参数，并按照 ASR 通用、AED、外部 LM、LLM、模块开关、VAD、LID、Punc 和输入输出分组。AED/LLM 专属字段会随模型类型启用或禁用。
+基础区直接显示设备、模型类型和 ASR 目录。高级区折叠包含全部参数，并按照 ASR 通用、AED、外部 LM、LLM、模块开关、VAD、LID、Punc 和输入输出分组。AED/LLM 专属字段会随模型类型启用或禁用。设置滚动区与主页面统一使用浅色背景；布尔参数使用带边框、蓝色选中态和白色勾号的高对比度复选框。
 
 ## 测试
 

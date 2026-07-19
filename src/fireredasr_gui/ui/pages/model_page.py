@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -130,7 +131,20 @@ class ModelPage(QWidget):
         self.refresh_models()
 
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.model_scroll = QScrollArea()
+        self.model_scroll.setObjectName("modelScroll")
+        self.model_scroll.setWidgetResizable(True)
+        self.model_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.model_scroll_content = QWidget()
+        self.model_scroll_content.setObjectName("modelScrollContent")
+        self.model_scroll_content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        root = QVBoxLayout(self.model_scroll_content)
+        root.setContentsMargins(2, 2, 10, 10)
+        self.model_scroll.setWidget(self.model_scroll_content)
+        outer.addWidget(self.model_scroll)
+
         title = QLabel("模型")
         title.setObjectName("pageTitle")
         description = QLabel("登记本地 FireRedASR2S 兼容模型；真实模型会加载权重并持续复用，也可使用无权重演示体验界面。")
@@ -160,26 +174,31 @@ class ModelPage(QWidget):
         self.model_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.model_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.model_table.setAlternatingRowColors(True)
+        self.model_table.setMinimumHeight(170)
+        self.model_table.setMaximumHeight(230)
         header = self.model_table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        root.addWidget(self.model_table, 1)
+        root.addWidget(self.model_table)
 
         pipeline_group = QGroupBox("当前流水线")
         form = QFormLayout(pipeline_group)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         for key, label in (("asr", "ASR 模型"), (ModelType.VAD, "VAD 模型"), (ModelType.LID, "LID 模型"), (ModelType.PUNC, "Punc 模型")):
             combo = QComboBox()
             self.pipeline_combos[key] = combo
             form.addRow(label, combo)
 
-        precision_panel = QWidget()
-        precision_layout = QVBoxLayout(precision_panel)
+        self.precision_panel = QWidget()
+        precision_layout = QVBoxLayout(self.precision_panel)
         precision_layout.setContentsMargins(10, 8, 10, 8)
         precision_layout.setSpacing(4)
-        precision_panel.setObjectName("precisionPanel")
+        self.precision_panel.setObjectName("precisionPanel")
+        self.precision_panel.setMinimumHeight(84)
         self.precision_combo = QComboBox()
         self.precision_combo.addItem("自动半精度 · BF16 优先，否则 FP16", "auto")
         self.precision_combo.addItem("FP32 · 全精度（显存占用最高）", "fp32")
@@ -188,11 +207,12 @@ class ModelPage(QWidget):
         self.precision_combo.setObjectName("precisionCombo")
         self.precision_hint = QLabel()
         self.precision_hint.setWordWrap(True)
+        self.precision_hint.setMinimumHeight(36)
         self.precision_hint.setObjectName("precisionHint")
         precision_layout.addWidget(self.precision_combo)
         precision_layout.addWidget(self.precision_hint)
         self.precision_combo.currentIndexChanged.connect(self._on_precision_changed)
-        form.addRow("ASR 推理精度（重要）", precision_panel)
+        form.addRow("ASR 推理精度（重要）", self.precision_panel)
         self.refresh_precision_from_config()
 
         controls = QHBoxLayout()
@@ -228,6 +248,7 @@ class ModelPage(QWidget):
         self.catalog_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.catalog_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.catalog_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.catalog_table.setMinimumHeight(190)
         self.catalog_table.setMaximumHeight(190)
         for row, item in enumerate(OFFICIAL_MODEL_CATALOG):
             values = (item.display_name, TYPE_LABELS[item.model_type], item.modelscope_id, item.huggingface_id)
@@ -239,6 +260,8 @@ class ModelPage(QWidget):
         download_layout.addWidget(self.catalog_table)
 
         download_options = QFormLayout()
+        download_options.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        download_options.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.download_provider_combo = QComboBox()
         self.download_provider_combo.addItem("ModelScope（中国大陆推荐）", ModelSource.MODELSCOPE.value)
         self.download_provider_combo.addItem("Hugging Face", ModelSource.HUGGINGFACE.value)
@@ -277,6 +300,7 @@ class ModelPage(QWidget):
         self.download_progress.setFormat("尚未开始")
         download_layout.addWidget(self.download_progress)
         root.addWidget(download_group)
+        root.addStretch(1)
 
     def _browse_download_target(self) -> None:
         initial = Path(self.download_target_edit.text().strip() or Path.home()).expanduser()

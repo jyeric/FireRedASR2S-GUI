@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fireredasr2s-gui"
-version = "0.5.1"
+version = "0.5.2"
 description = "Independent PySide6 desktop GUI for FireRedASR2S"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -17,3 +17,6 @@ fireredasr2s-gui = "fireredasr_gui.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+fireredasr_gui = ["ui/assets/*.svg"]

@@ -8,22 +8,26 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QThreadPool
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt, QThreadPool
+from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionButton
 
 from fireredasr_gui.domain.config import AppConfig, PARAMETER_SPECS
 from fireredasr_gui.domain.tasks import TaskRecord, TaskResult, TaskStatus
 from fireredasr_gui.infrastructure import AppDatabase, AppPaths, SettingsStore
 from fireredasr_gui.services import BackendRouter, MockBackend, ResultExporter
 from fireredasr_gui.ui.main_window import MainWindow
+from fireredasr_gui.ui.styles import APP_STYLE, _CHECK_ICON
 
 
 class QtSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+        cls.app.setStyle("Fusion")
 
     def setUp(self):
+        self.previous_stylesheet = self.app.styleSheet()
+        self.app.setStyleSheet(APP_STYLE)
         self.temporary = tempfile.TemporaryDirectory()
         root = Path(self.temporary.name)
         paths = AppPaths(
@@ -64,6 +68,7 @@ class QtSmokeTests(unittest.TestCase):
         self.backend.shutdown()
         self.database.close()
         self.temporary.cleanup()
+        self.app.setStyleSheet(self.previous_stylesheet)
 
     def wait_until(self, predicate, timeout=3.0):
         deadline = time.monotonic() + timeout
@@ -80,6 +85,47 @@ class QtSmokeTests(unittest.TestCase):
         self.assertEqual(self.window.pages.currentIndex(), 0)
         self.assertEqual(set(self.window.settings_page.controls), {spec.key for spec in PARAMETER_SPECS})
         self.assertEqual(self.window.windowTitle(), "FireRedASR2S GUI")
+
+    def test_model_page_scrolls_instead_of_compressing_precision_controls(self):
+        self.window.resize(1000, 700)
+        self.window._show_page(0)
+        self.app.processEvents()
+        page = self.window.model_page
+
+        self.assertGreater(page.model_scroll.verticalScrollBar().maximum(), 0)
+        self.assertEqual(
+            page.model_scroll.horizontalScrollBarPolicy(),
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff,
+        )
+        self.assertGreaterEqual(page.precision_panel.height(), 84)
+        self.assertLess(
+            page.precision_combo.geometry().bottom(),
+            page.precision_hint.geometry().top(),
+        )
+        self.assertGreaterEqual(page.model_table.height(), 170)
+        self.assertEqual(page.catalog_table.height(), 190)
+
+    def test_settings_background_and_checkbox_have_explicit_styles(self):
+        self.window.resize(1000, 700)
+        self.window._show_page(3)
+        page = self.window.settings_page
+        page.advanced_toggle.setChecked(True)
+        self.app.processEvents()
+
+        self.assertEqual(page.settings_content.objectName(), "settingsContent")
+        self.assertTrue(page.settings_content.testAttribute(Qt.WidgetAttribute.WA_StyledBackground))
+        checkbox = page.controls["asr_use_gpu"]
+        option = QStyleOptionButton()
+        checkbox.initStyleOption(option)
+        indicator = checkbox.style().subElementRect(
+            QStyle.SubElement.SE_CheckBoxIndicator,
+            option,
+            checkbox,
+        )
+        self.assertGreaterEqual(indicator.width(), 18)
+        self.assertGreaterEqual(indicator.height(), 18)
+        self.assertTrue(Path(_CHECK_ICON).is_file())
+        self.assertIn(_CHECK_ICON, APP_STYLE)
 
     def test_demo_load_and_queue_end_to_end(self):
         self.window.model_page.demo_button.click()
