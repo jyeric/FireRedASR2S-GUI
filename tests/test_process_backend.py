@@ -13,7 +13,7 @@ from fireredasr_gui.services.process_backend import ProcessFireRedBackend
 
 class ProcessBackendTests(unittest.TestCase):
     def setUp(self):
-        self.backend = ProcessFireRedBackend(engine_kind="mock")
+        self.backend = ProcessFireRedBackend(engine_kind="test")
         self.config = AppConfig(enable_vad=False, enable_lid=False, enable_punc=False)
         self.selection = PipelineSelection(ModelRecord("Process AED", ModelType.AED, "C:/model/aed"))
 
@@ -41,7 +41,7 @@ class ProcessBackendTests(unittest.TestCase):
             )
         self.assertIn("process", result.text)
         self.assertTrue(partials)
-        self.assertIn("部分演示结果", partials[0].text)
+        self.assertIn("部分测试结果", partials[0].text)
         self.assertIn(100, progress)
 
         self.backend.unload_pipeline()

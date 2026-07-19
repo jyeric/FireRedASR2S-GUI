@@ -6,6 +6,7 @@ __pycache__/
 .ruff_cache/
 build/
 dist/
+.build/
 .data/
 *.db
 *.sqlite3

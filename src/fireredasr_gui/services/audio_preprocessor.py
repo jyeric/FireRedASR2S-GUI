@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import contextmanager
@@ -16,7 +17,23 @@ class AudioPreprocessor:
     """Convert GUI audio/video inputs to FireRedASR's required PCM WAV."""
 
     def __init__(self, ffmpeg_path: str | None = None):
-        self.ffmpeg_path = ffmpeg_path or shutil.which("ffmpeg")
+        self.ffmpeg_path = ffmpeg_path or self._find_ffmpeg()
+
+    @staticmethod
+    def _find_ffmpeg() -> str | None:
+        candidates: list[Path] = []
+        bundle_root = getattr(sys, "_MEIPASS", None)
+        if bundle_root:
+            candidates.append(Path(bundle_root) / "ffmpeg.exe")
+        executable_dir = Path(sys.executable).resolve().parent
+        candidates.extend((
+            executable_dir / "ffmpeg.exe",
+            executable_dir / "_internal" / "ffmpeg.exe",
+        ))
+        for candidate in candidates:
+            if candidate.is_file():
+                return str(candidate)
+        return shutil.which("ffmpeg")
 
     @contextmanager
     def prepare(self, source: Path, cancel_event: Event) -> Iterator[Path]:

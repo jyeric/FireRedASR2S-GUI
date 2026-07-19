@@ -147,7 +147,7 @@ class ModelPage(QWidget):
 
         title = QLabel("模型")
         title.setObjectName("pageTitle")
-        description = QLabel("登记本地 FireRedASR2S 兼容模型；真实模型会加载权重并持续复用，也可使用无权重演示体验界面。")
+        description = QLabel("登记、下载并加载 FireRedASR2S 兼容模型；模型权重会在独立推理进程中持续复用。")
         description.setObjectName("pageDescription")
         description.setWordWrap(True)
         root.addWidget(title)
@@ -219,18 +219,14 @@ class ModelPage(QWidget):
         self.load_button = QPushButton("加载所选流水线")
         self.load_button.setObjectName("primary")
         self.load_button.clicked.connect(self._load_pipeline)
-        self.demo_button = QPushButton("启动无权重演示")
-        self.demo_button.setToolTip("不读取任何模型文件，仅用于体验完整 GUI 流程。")
-        self.demo_button.clicked.connect(self._load_demo_pipeline)
         self.cancel_button = QPushButton("取消加载")
         self.cancel_button.setEnabled(False)
         self.cancel_button.clicked.connect(self.cancel_event.set)
         self.unload_button = QPushButton("卸载当前模型")
         self.unload_button.setEnabled(False)
         self.unload_button.clicked.connect(self._unload_pipeline)
-        self.pipeline_state = QLabel(f"后端：{self.backend.backend_name} · 未加载")
+        self.pipeline_state = QLabel("模型：未加载")
         controls.addWidget(self.load_button)
-        controls.addWidget(self.demo_button)
         controls.addWidget(self.cancel_button)
         controls.addWidget(self.unload_button)
         controls.addWidget(self.pipeline_state, 1)
@@ -540,25 +536,17 @@ class ModelPage(QWidget):
         except ValueError as exc:
             QMessageBox.warning(self, "无法加载", str(exc))
             return
-        self._begin_load(selection, persist_paths=True)
+        self._begin_load(selection)
 
-    def _load_demo_pipeline(self) -> None:
-        selection = PipelineSelection(
-            ModelRecord("界面演示 AED", ModelType.AED, "<demo>")
-        )
-        self._begin_load(selection, persist_paths=False)
-
-    def _begin_load(self, selection: PipelineSelection, persist_paths: bool) -> None:
+    def _begin_load(self, selection: PipelineSelection) -> None:
         self.config.asr_type = selection.asr.model_type.value
-        if persist_paths:
-            self.config.asr_model_dir = selection.asr.path
-            self.config.vad_model_dir = selection.vad.path if selection.vad else ""
-            self.config.lid_model_dir = selection.lid.path if selection.lid else ""
-            self.config.punc_model_dir = selection.punc.path if selection.punc else ""
-            self.settings_store.save(self.config)
+        self.config.asr_model_dir = selection.asr.path
+        self.config.vad_model_dir = selection.vad.path if selection.vad else ""
+        self.config.lid_model_dir = selection.lid.path if selection.lid else ""
+        self.config.punc_model_dir = selection.punc.path if selection.punc else ""
+        self.settings_store.save(self.config)
         self.cancel_event = Event()
         self.load_button.setEnabled(False)
-        self.demo_button.setEnabled(False)
         self.unload_button.setEnabled(False)
         self.cancel_button.setEnabled(True)
         self.load_progress.setValue(0)
@@ -582,8 +570,8 @@ class ModelPage(QWidget):
 
     def _on_loaded(self, selection: PipelineSelection) -> None:
         runtime = getattr(self.backend, "runtime_info", {})
-        details = [f"后端：{self.backend.backend_name}", f"已加载 {selection.display_name}"]
-        if runtime.get("precision") and runtime.get("precision") != "mock":
+        details = [f"已加载 {selection.display_name}"]
+        if runtime.get("precision") and runtime.get("precision") != "test":
             details.append(str(runtime["precision"]).upper())
         if runtime.get("cuda_allocated_mb") is not None:
             details.append(f"CUDA 已分配 {runtime['cuda_allocated_mb']} MB")
@@ -597,7 +585,6 @@ class ModelPage(QWidget):
 
     def _on_load_finished(self) -> None:
         self.load_button.setEnabled(not self._task_busy)
-        self.demo_button.setEnabled(not self._task_busy)
         self.unload_button.setEnabled(not self._task_busy and self.backend.loaded_pipeline is not None)
         self.cancel_button.setEnabled(False)
         self._active_worker = None
@@ -609,7 +596,6 @@ class ModelPage(QWidget):
             self._apply_unloaded_state()
             return
         self.load_button.setEnabled(False)
-        self.demo_button.setEnabled(False)
         self.unload_button.setEnabled(False)
         self.pipeline_state.setText("正在卸载模型并释放内存/显存…")
         self.load_progress.setRange(0, 0)
@@ -631,7 +617,7 @@ class ModelPage(QWidget):
         self.load_progress.setRange(0, 100)
         self.load_progress.setValue(0)
         self.load_progress.setFormat("已卸载")
-        self.pipeline_state.setText(f"后端：{self.backend.backend_name} · 未加载 · 推理进程已结束，内存/显存已释放")
+        self.pipeline_state.setText("模型：未加载 · 推理进程已结束，内存/显存已释放")
         self.pipeline_changed.emit("未加载")
 
     def _on_unload_error(self, message: str) -> None:
@@ -642,7 +628,6 @@ class ModelPage(QWidget):
     def _on_unload_finished(self) -> None:
         self._active_worker = None
         self.load_button.setEnabled(not self._task_busy)
-        self.demo_button.setEnabled(not self._task_busy)
         self.unload_button.setEnabled(not self._task_busy and self.backend.loaded_pipeline is not None)
 
     def refresh_precision_from_config(self) -> None:
@@ -679,6 +664,5 @@ class ModelPage(QWidget):
         self._task_busy = busy
         loading = self._active_worker is not None
         self.load_button.setEnabled(not busy and not loading)
-        self.demo_button.setEnabled(not busy and not loading)
         self.unload_button.setEnabled(not busy and not loading and self.backend.loaded_pipeline is not None)
         self.remove_button.setEnabled(not busy)

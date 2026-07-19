@@ -15,7 +15,7 @@ from fireredasr_gui.services.backend import BackendError, PartialCallback, Pipel
 def _runtime_info(backend, config: AppConfig) -> dict[str, Any]:
     info: dict[str, Any] = {
         "pid": os.getpid(),
-        "precision": backend._effective_precision(config) if hasattr(backend, "_effective_precision") else "mock",
+        "precision": backend._effective_precision(config) if hasattr(backend, "_effective_precision") else "test",
     }
     if not hasattr(backend, "_effective_precision"):
         return info
@@ -46,7 +46,7 @@ def _backend_worker(connection: Connection, engine_kind: str) -> None:
     if engine_kind == "real":
         from fireredasr_gui.services.firered_backend import FireRedBackend
         backend = FireRedBackend()
-    elif engine_kind == "mock":
+    elif engine_kind == "test":
         from fireredasr_gui.services.mock_backend import MockBackend
         backend = MockBackend(delay=0)
     else:
@@ -108,7 +108,7 @@ class ProcessFireRedBackend:
 
     @property
     def backend_name(self) -> str:
-        return "FireRedASR2S · 独立进程" if self.engine_kind == "real" else "进程演示后端"
+        return "FireRedASR2S · 独立进程" if self.engine_kind == "real" else "测试进程后端"
 
     @property
     def loaded_pipeline(self) -> PipelineSelection | None:

@@ -4,4 +4,4 @@ The package root deliberately has no Qt or FireRedASR imports so domain tests
 can run while the shared runtime environment is still being prepared.
 """
 
-__version__ = "0.5.2"
+__version__ = "0.6.0"

@@ -140,7 +140,7 @@ class TranscriptionPage(QWidget):
         result_toolbar.addStretch(1)
         result_layout.addLayout(result_toolbar)
         self.result_edit = QTextEdit()
-        self.result_edit.setPlaceholderText("任务完成后在这里显示转写结果。演示模式输出的是占位文本。")
+        self.result_edit.setPlaceholderText("任务运行时会实时显示部分结果，完成后显示最终转写文本。")
         self.result_edit.textChanged.connect(self._save_text_edit)
         result_layout.addWidget(self.result_edit, 1)
         self.sentence_table = QTableWidget(0, 4)

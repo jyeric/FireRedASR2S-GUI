@@ -11,10 +11,8 @@ from fireredasr_gui.domain.config import AppConfig
 from fireredasr_gui.domain.models import ModelRecord, ModelType
 from fireredasr_gui.domain.tasks import TaskRecord
 from fireredasr_gui.services.backend import PipelineSelection
-from fireredasr_gui.services.backend_router import BackendRouter
 from fireredasr_gui.services.audio_preprocessor import PassthroughAudioPreprocessor
 from fireredasr_gui.services.firered_backend import FireRedBackend
-from fireredasr_gui.services.mock_backend import MockBackend
 
 
 class FakeSystem:
@@ -112,23 +110,6 @@ class FireRedBackendTests(unittest.TestCase):
         self.assertEqual(systems[0].calls, 1)
         backend.unload_pipeline()
         self.assertIsNone(backend.loaded_pipeline)
-
-    def test_router_keeps_demo_and_real_backends_separate(self):
-        real = FireRedBackend(system_factory=FakeSystem, audio_preprocessor=PassthroughAudioPreprocessor())
-        demo = MockBackend(delay=0)
-        router = BackendRouter(real, demo)
-        config = AppConfig(enable_vad=False, enable_lid=False, enable_punc=False)
-        demo_selection = PipelineSelection(ModelRecord("Demo", ModelType.AED, "<demo>"))
-        router.load_pipeline(demo_selection, config, lambda *_: None, Event())
-        self.assertEqual(router.backend_name, "演示后端")
-        self.assertIs(router.loaded_pipeline, demo_selection)
-
-        real_selection = self._selection()
-        router.load_pipeline(real_selection, config, lambda *_: None, Event())
-        self.assertEqual(router.backend_name, "FireRedASR2S")
-        self.assertIs(router.loaded_pipeline, real_selection)
-        self.assertIsNone(demo.loaded_pipeline)
-        router.shutdown()
 
     def test_llm_mapping_disables_timestamp_and_adds_nullable_confidence(self):
         selection = PipelineSelection(ModelRecord("Test LLM", ModelType.LLM, "C:/model/llm"))

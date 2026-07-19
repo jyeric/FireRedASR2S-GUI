@@ -12,9 +12,12 @@ from PySide6.QtCore import Qt, QThreadPool
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionButton
 
 from fireredasr_gui.domain.config import AppConfig, PARAMETER_SPECS
+from fireredasr_gui.domain.models import ModelRecord, ModelType
 from fireredasr_gui.domain.tasks import TaskRecord, TaskResult, TaskStatus
 from fireredasr_gui.infrastructure import AppDatabase, AppPaths, SettingsStore
-from fireredasr_gui.services import BackendRouter, MockBackend, ResultExporter
+from fireredasr_gui.services import ResultExporter
+from fireredasr_gui.services.mock_backend import MockBackend
+from fireredasr_gui.services.model_service import ModelValidator
 from fireredasr_gui.ui.main_window import MainWindow
 from fireredasr_gui.ui.styles import APP_STYLE, _CHECK_ICON
 
@@ -39,8 +42,7 @@ class QtSmokeTests(unittest.TestCase):
         )
         paths.ensure()
         self.database = AppDatabase(paths.database_path)
-        self.demo_backend = MockBackend(delay=0.001)
-        self.backend = BackendRouter(MockBackend(delay=0), self.demo_backend)
+        self.backend = MockBackend(delay=0.001)
         self.context = SimpleNamespace(
             paths=paths,
             database=self.database,
@@ -79,6 +81,29 @@ class QtSmokeTests(unittest.TestCase):
             time.sleep(0.005)
         self.app.processEvents()
         return bool(predicate())
+
+    def load_test_pipeline(self) -> ModelRecord:
+        model_root = Path(self.temporary.name) / "test-aed"
+        for relative in ModelValidator.REQUIRED_FILES[ModelType.AED]:
+            path = model_root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        model = ModelRecord(
+            "测试 AED",
+            ModelType.AED,
+            str(model_root),
+            validation_state="valid",
+            validation_message="目录结构校验通过",
+        )
+        self.database.save_model(model)
+        page = self.window.model_page
+        page.refresh_models()
+        page.pipeline_combos["asr"].setCurrentIndex(
+            page.pipeline_combos["asr"].findData(model.id)
+        )
+        page.load_button.click()
+        self.assertTrue(self.wait_until(lambda: self.backend.loaded_pipeline is not None))
+        return model
 
     def test_window_starts_on_model_page_with_all_parameter_controls(self):
         self.assertTrue(self.window.isVisible())
@@ -127,10 +152,10 @@ class QtSmokeTests(unittest.TestCase):
         self.assertTrue(Path(_CHECK_ICON).is_file())
         self.assertIn(_CHECK_ICON, APP_STYLE)
 
-    def test_demo_load_and_queue_end_to_end(self):
-        self.window.model_page.demo_button.click()
+    def test_load_and_queue_end_to_end(self):
+        self.load_test_pipeline()
         self.assertTrue(self.wait_until(
-            lambda: "界面演示 AED" in self.window.transcription_page.model_badge.text()
+            lambda: "测试 AED" in self.window.transcription_page.model_badge.text()
         ))
 
         source = Path(self.temporary.name) / "qt-smoke.wav"
@@ -144,7 +169,7 @@ class QtSmokeTests(unittest.TestCase):
         self.assertTrue(self.wait_until(lambda: next(iter(page.tasks.values())).status == TaskStatus.COMPLETED))
         task = next(iter(page.tasks.values()))
         self.assertIn("qt-smoke", task.result.text)
-        self.assertTrue(any("部分演示结果" in text for text in seen_text), seen_text)
+        self.assertTrue(any("部分测试结果" in text for text in seen_text), seen_text)
         self.assertTrue(self.database.get_task(task.id).result)
         self.assertTrue(page.export_button.isEnabled())
         self.assertEqual(page.export_button.objectName(), "primary")
@@ -222,8 +247,7 @@ class QtSmokeTests(unittest.TestCase):
 
     def test_unload_button_clears_loaded_pipeline_and_ui(self):
         page = self.window.model_page
-        page.demo_button.click()
-        self.assertTrue(self.wait_until(lambda: self.backend.loaded_pipeline is not None))
+        self.load_test_pipeline()
         self.assertTrue(self.wait_until(page.unload_button.isEnabled))
         page.unload_button.click()
         self.assertTrue(self.wait_until(lambda: self.backend.loaded_pipeline is None))

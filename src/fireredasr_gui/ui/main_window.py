@@ -62,7 +62,7 @@ class MainWindow(QMainWindow):
             if index == 0:
                 button.setChecked(True)
         sidebar_layout.addStretch(1)
-        mode = QLabel("双后端\nFireRedASR2S / 无权重演示")
+        mode = QLabel("FireRedASR2S\n本地语音转写")
         mode.setStyleSheet("color:#94a3b8; padding:10px; line-height:1.5;")
         mode.setWordWrap(True)
         sidebar_layout.addWidget(mode)
@@ -100,7 +100,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         status = QStatusBar()
-        status.showMessage(f"后端：{self.context.backend.backend_name} · 数据目录：{self.context.paths.data_dir}")
+        status.showMessage(f"FireRedASR2S · 数据目录：{self.context.paths.data_dir}")
         self.setStatusBar(status)
 
     def _connect_pages(self) -> None:

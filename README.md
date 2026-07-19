@@ -1,17 +1,17 @@
 # FireRedASR2S GUI
 
-FireRedASR2S GUI 是位于上游仓库内部、但采用独立 Git 历史管理的 Windows 桌面子项目。当前版本已连接本地 FireRedASR2S Python API，同时保留不读取权重的演示后端。
+FireRedASR2S GUI 是位于上游仓库内部、但采用独立 Git 历史管理的 Windows 桌面子项目。当前版本通过独立推理进程连接本地 FireRedASR2S Python API。
 
 ## 当前状态
 
 - GUI 框架：PySide6 / Qt Widgets。
-- 当前后端：真实 FireRedASR2S 与无权重演示双后端；真实后端直到点击加载时才导入 Torch 并读取模型。
+- 当前后端：FireRedASR2S 独立推理进程；直到点击加载时才导入 Torch 并读取模型。
 - 模型来源：可以登记和校验本地 AED、LLM、VAD、LID、Punc 目录，也可从 ModelScope 或 Hugging Face 下载官方模型。
 - 任务能力：拖拽或批量添加常见音视频、顺序队列、进度、取消、结果编辑、历史与导出。
 - 参数能力：覆盖官方 `fireredasr2s_cli.py` 的系统参数，并补充 `speech2text.py` 的 LLM 参数。
 - 数据位置：默认使用 `%LOCALAPPDATA%\FireRedASR2S-GUI`，可通过 `FIREREDASR_GUI_DATA_DIR` 覆盖。
 
-演示后端会输出占位文本，不能用来评价识别效果。没有任何权重时，可以在模型页点击“启动无权重演示”体验完整队列。选择并加载有效本地目录时，路由器会切换到真实 FireRedASR2S 后端。
+没有模型权重时仍可启动 GUI、登记模型、查看历史和配置官方下载；执行转写前必须加载有效的 FireRedASR2S 模型流水线。
 
 ## 目录结构
 
@@ -20,9 +20,11 @@ GUI/
 ├─ src/fireredasr_gui/
 │  ├─ domain/          # 配置、模型和任务数据结构
 │  ├─ infrastructure/  # SQLite、设置及用户数据路径
-│  ├─ services/        # 后端协议、演示后端、校验与导出
+│  ├─ services/        # 推理进程、模型下载、校验与导出
 │  └─ ui/              # PySide6 主窗口和四个页面
 ├─ tests/              # 不依赖 PySide6/Torch 的标准库测试
+├─ packaging/          # PyInstaller 运行时钩子、版本信息和 spec
+├─ build_binary.ps1    # Windows onedir 发布包构建脚本
 ├─ run_gui.ps1
 └─ run_tests.ps1
 ```
@@ -42,6 +44,17 @@ F:\project\fireredasr\.venv\Scripts\python.exe
 ```
 
 如果 PySide6 尚未安装，脚本只给出错误并退出。当前验证环境为 Python 3.10、PyTorch 2.1.0+cu118、CUDA 可用、PySide6/Qt 6.11.1。
+
+### Windows 二进制发布
+
+正式发布版只保留 FireRedASR2S 本地推理主题，不包含测试后端或模型权重。构建前需要在共享 `.venv` 中准备 PyInstaller，并确保 `ffmpeg` 在 PATH 中：
+
+```powershell
+F:\project\fireredasr\.venv\Scripts\python.exe -m pip install "pyinstaller>=6,<7"
+.\build_binary.ps1 -DistRoot D:\FireRedASR2S-GUI-Release -WorkRoot D:\FireRedASR2S-GUI-build
+```
+
+脚本生成 PyInstaller `onedir` 目录，保留 `FireRedASR2S-GUI.exe` 与 `_internal`；不会把 `pretrained_models`、`.pth.tar` 或 `.safetensors` 打进包。构建末尾会运行 `--runtime-check`，验证 Torch、FireRedASR2S、Qwen2/BERT、ModelScope、Hugging Face 和内置 FFmpeg 均可导入。
 
 ## 页面说明
 

@@ -4,8 +4,21 @@ import unittest
 import wave
 from pathlib import Path
 from threading import Event
+from unittest.mock import patch
 
 from fireredasr_gui.services.audio_preprocessor import AudioPreprocessor
+
+
+class AudioPreprocessorDiscoveryTests(unittest.TestCase):
+    def test_prefers_ffmpeg_bundled_by_pyinstaller(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bundled = Path(temporary) / "ffmpeg.exe"
+            bundled.touch()
+            with (
+                patch("fireredasr_gui.services.audio_preprocessor.sys._MEIPASS", temporary, create=True),
+                patch("fireredasr_gui.services.audio_preprocessor.shutil.which", return_value="C:/external/ffmpeg.exe"),
+            ):
+                self.assertEqual(AudioPreprocessor._find_ffmpeg(), str(bundled))
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required")

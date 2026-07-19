@@ -10,7 +10,7 @@ from fireredasr_gui.services.backend import BackendError, PartialCallback, Pipel
 
 
 class MockBackend:
-    """Deterministic demonstration backend used until FireRedASR is ready."""
+    """Deterministic backend used only by automated tests."""
 
     def __init__(self, delay: float = 0.04):
         self._selection: PipelineSelection | None = None
@@ -19,7 +19,7 @@ class MockBackend:
 
     @property
     def backend_name(self) -> str:
-        return "演示后端"
+        return "测试后端"
 
     @property
     def loaded_pipeline(self) -> PipelineSelection | None:
@@ -36,10 +36,10 @@ class MockBackend:
         with self._lock:
             for value, message in (
                 (10, "检查模型配置"),
-                (35, "初始化演示后端"),
+                (35, "初始化测试后端"),
                 (65, "模拟加载 ASR 模型"),
                 (85, "模拟加载辅助模块"),
-                (100, "模型已在演示后端中就绪"),
+                (100, "模型已在测试后端中就绪"),
             ):
                 self._check_cancel(cancel_event)
                 time.sleep(self._delay)
@@ -64,13 +64,13 @@ class MockBackend:
         for value in range(5, 101, 5):
             self._check_cancel(cancel_event)
             time.sleep(self._delay)
-            progress(value, "演示转写处理中")
+            progress(value, "测试转写处理中")
             if partial and value >= 50 and not emitted_partial:
                 partial(TaskResult(
-                    text=f"这是 {Path(task.source_path).stem} 的部分演示结果…",
+                    text=f"这是 {Path(task.source_path).stem} 的部分测试结果…",
                     sentences=[{
                         "start_ms": 0, "end_ms": 3500,
-                        "text": f"这是 {Path(task.source_path).stem} 的部分演示结果…",
+                        "text": f"这是 {Path(task.source_path).stem} 的部分测试结果…",
                         "asr_confidence": 0.9, "lang": None,
                     }],
                     duration_s=8.0,
@@ -79,7 +79,7 @@ class MockBackend:
 
         stem = Path(task.source_path).stem
         model_name = self._selection.asr.name
-        text = f"这是 {stem} 的演示转写结果，当前模型为 {model_name}。"
+        text = f"这是 {stem} 的测试转写结果，当前模型为 {model_name}。"
         duration_s = 8.0
         sentences = [{
             "start_ms": 0,
@@ -94,7 +94,7 @@ class MockBackend:
             words = [
                 {"start_ms": 0, "end_ms": 1300, "text": "这是"},
                 {"start_ms": 1300, "end_ms": 3000, "text": stem},
-                {"start_ms": 3000, "end_ms": 8000, "text": "演示结果"},
+                {"start_ms": 3000, "end_ms": 8000, "text": "测试结果"},
             ]
         return TaskResult(
             text=text,
