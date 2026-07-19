@@ -4,6 +4,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -11,7 +12,7 @@ from PySide6.QtCore import QThreadPool
 from PySide6.QtWidgets import QApplication
 
 from fireredasr_gui.domain.config import AppConfig, PARAMETER_SPECS
-from fireredasr_gui.domain.tasks import TaskStatus
+from fireredasr_gui.domain.tasks import TaskRecord, TaskResult, TaskStatus
 from fireredasr_gui.infrastructure import AppDatabase, AppPaths, SettingsStore
 from fireredasr_gui.services import BackendRouter, MockBackend, ResultExporter
 from fireredasr_gui.ui.main_window import MainWindow
@@ -40,7 +41,12 @@ class QtSmokeTests(unittest.TestCase):
             paths=paths,
             database=self.database,
             settings_store=SettingsStore(paths.settings_path),
-            config=AppConfig(enable_vad=False, enable_lid=False, enable_punc=False),
+            config=AppConfig(
+                enable_vad=False,
+                enable_lid=False,
+                enable_punc=False,
+                output_dir=str(paths.export_dir),
+            ),
             backend=self.backend,
             exporter=ResultExporter(),
         )
@@ -94,6 +100,67 @@ class QtSmokeTests(unittest.TestCase):
         self.assertIn("qt-smoke", task.result.text)
         self.assertTrue(any("部分演示结果" in text for text in seen_text), seen_text)
         self.assertTrue(self.database.get_task(task.id).result)
+        self.assertTrue(page.export_button.isEnabled())
+        self.assertEqual(page.export_button.objectName(), "primary")
+        self.assertIn("导出", page.export_button.text())
+
+        export_dir = Path(self.temporary.name) / "transcription-export"
+        export_dir.mkdir()
+        with (
+            patch(
+                "fireredasr_gui.ui.pages.transcription_page.QFileDialog.getExistingDirectory",
+                return_value=str(export_dir),
+            ),
+            patch("fireredasr_gui.ui.pages.transcription_page.QMessageBox.information"),
+        ):
+            page.export_button.click()
+        self.assertTrue((export_dir / "qt-smoke.ass").is_file())
+        self.assertTrue((export_dir / "qt-smoke.json").is_file())
+
+    def test_history_shows_timeline_and_exports_saved_result(self):
+        source = Path(self.temporary.name) / "saved-history.wav"
+        source.touch()
+        task = TaskRecord(str(source))
+        task.transition(TaskStatus.RUNNING)
+        task.result = TaskResult(
+            text="历史结果。",
+            duration_s=2.5,
+            sentences=[{
+                "start_ms": 120,
+                "end_ms": 2180,
+                "text": "历史结果。",
+                "asr_confidence": 0.91,
+                "lang": "zh mandarin",
+            }],
+            words=[{"start_ms": 120, "end_ms": 500, "text": "历史"}],
+            vad_segments_ms=[[120, 2180]],
+        )
+        task.transition(TaskStatus.COMPLETED)
+        self.database.save_task(task)
+
+        page = self.window.history_page
+        page.refresh()
+        page.table.selectRow(0)
+        self.app.processEvents()
+        self.assertTrue(page.export_button.isEnabled())
+        self.assertEqual(page.export_button.objectName(), "primary")
+        self.assertEqual(page.timeline_table.rowCount(), 1)
+        self.assertEqual(page.timeline_table.item(0, 0).text(), "00:00:00.120")
+        self.assertEqual(page.timeline_table.item(0, 1).text(), "00:00:02.180")
+        self.assertIn("句段：1 条", page.detail.toPlainText())
+
+        export_dir = Path(self.temporary.name) / "history-export"
+        export_dir.mkdir()
+        with (
+            patch(
+                "fireredasr_gui.ui.pages.history_page.QFileDialog.getExistingDirectory",
+                return_value=str(export_dir),
+            ),
+            patch("fireredasr_gui.ui.pages.history_page.QMessageBox.information"),
+        ):
+            page.export_button.click()
+        self.assertTrue((export_dir / "saved-history.ass").is_file())
+        self.assertTrue((export_dir / "saved-history.json").is_file())
 
     def test_precision_control_is_prominent_and_persisted(self):
         page = self.window.model_page

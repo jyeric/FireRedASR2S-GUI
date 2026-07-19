@@ -81,7 +81,11 @@ class MainWindow(QMainWindow):
             self.context.config,
             self.context.exporter,
         )
-        self.history_page = HistoryPage(self.context.database)
+        self.history_page = HistoryPage(
+            self.context.database,
+            self.context.config,
+            self.context.exporter,
+        )
         self.settings_page = SettingsPage(self.context.config, self.context.settings_store)
         for page in (self.model_page, self.transcription_page, self.history_page, self.settings_page):
             wrapper = QWidget()

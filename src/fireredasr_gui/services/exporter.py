@@ -4,10 +4,26 @@ import json
 import re
 from pathlib import Path
 
+from fireredasr_gui.domain.config import AppConfig
 from fireredasr_gui.domain.tasks import TaskRecord
 
 
 class ResultExporter:
+    @staticmethod
+    def enabled_formats(config: AppConfig) -> set[str]:
+        return {
+            name
+            for name, enabled in (
+                ("txt", config.write_txt),
+                ("srt", config.write_srt),
+                ("ass", config.write_ass),
+                ("json", config.write_json),
+                ("jsonl", config.write_jsonl),
+                ("textgrid", config.write_textgrid),
+            )
+            if enabled
+        }
+
     @staticmethod
     def _safe_stem(task: TaskRecord) -> str:
         stem = Path(task.source_path).stem or task.id

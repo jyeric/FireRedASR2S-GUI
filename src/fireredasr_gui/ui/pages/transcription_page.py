@@ -99,6 +99,11 @@ class TranscriptionPage(QWidget):
         self.start_button = QPushButton("开始队列")
         self.start_button.setObjectName("primary")
         self.start_button.clicked.connect(self.start_queue)
+        self.export_button = QPushButton("导出选中结果…")
+        self.export_button.setObjectName("primary")
+        self.export_button.setEnabled(False)
+        self.export_button.setToolTip("按设置页启用的格式导出；目录选择器会从默认输出目录打开。")
+        self.export_button.clicked.connect(self._export_selected)
         cancel = QPushButton("取消选中")
         cancel.clicked.connect(self.cancel_selected)
         clear = QPushButton("清理已结束")
@@ -107,6 +112,7 @@ class TranscriptionPage(QWidget):
             toolbar.addWidget(button)
         toolbar.addStretch(1)
         toolbar.addWidget(self.start_button)
+        toolbar.addWidget(self.export_button)
         toolbar.addWidget(cancel)
         toolbar.addWidget(clear)
         root.addLayout(toolbar)
@@ -132,10 +138,6 @@ class TranscriptionPage(QWidget):
         result_toolbar = QHBoxLayout()
         result_toolbar.addWidget(QLabel("识别文本（可编辑）"))
         result_toolbar.addStretch(1)
-        self.export_button = QPushButton("导出选中结果")
-        self.export_button.setEnabled(False)
-        self.export_button.clicked.connect(self._export_selected)
-        result_toolbar.addWidget(self.export_button)
         result_layout.addLayout(result_toolbar)
         self.result_edit = QTextEdit()
         self.result_edit.setPlaceholderText("任务完成后在这里显示转写结果。演示模式输出的是占位文本。")
@@ -447,16 +449,7 @@ class TranscriptionPage(QWidget):
         output_dir = QFileDialog.getExistingDirectory(self, "选择导出目录", self.config.output_dir)
         if not output_dir:
             return
-        formats = {
-            name for name, enabled in (
-                ("txt", self.config.write_txt),
-                ("srt", self.config.write_srt),
-                ("ass", self.config.write_ass),
-                ("json", self.config.write_json),
-                ("jsonl", self.config.write_jsonl),
-                ("textgrid", self.config.write_textgrid),
-            ) if enabled
-        }
+        formats = self.exporter.enabled_formats(self.config)
         if not formats:
             QMessageBox.warning(self, "没有导出格式", "请在设置页至少启用一种导出格式。")
             return

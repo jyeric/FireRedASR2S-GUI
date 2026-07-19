@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from fireredasr_gui.domain.config import AppConfig
 from fireredasr_gui.domain.tasks import TaskRecord, TaskResult, TaskStatus
 from fireredasr_gui.services.exporter import ResultExporter
 
@@ -39,6 +40,17 @@ class ExporterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             with self.assertRaises(ValueError):
                 ResultExporter().export(TaskRecord("missing.wav"), temp, {"txt"})
+
+    def test_enabled_formats_follow_config(self):
+        config = AppConfig(
+            write_txt=False,
+            write_srt=False,
+            write_ass=True,
+            write_json=True,
+            write_jsonl=False,
+            write_textgrid=False,
+        )
+        self.assertEqual(ResultExporter.enabled_formats(config), {"ass", "json"})
 
 
 if __name__ == "__main__":

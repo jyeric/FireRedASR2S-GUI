@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSplitter,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -18,17 +20,27 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fireredasr_gui.domain.config import AppConfig
 from fireredasr_gui.domain.tasks import TaskRecord, TaskStatus
 from fireredasr_gui.infrastructure.database import AppDatabase
+from fireredasr_gui.services.exporter import ResultExporter
 from fireredasr_gui.ui.pages.transcription_page import STATUS_LABELS
 
 
 class HistoryPage(QWidget):
     requeue_requested = Signal(str)
 
-    def __init__(self, database: AppDatabase, parent: QWidget | None = None):
+    def __init__(
+        self,
+        database: AppDatabase,
+        config: AppConfig,
+        exporter: ResultExporter,
+        parent: QWidget | None = None,
+    ):
         super().__init__(parent)
         self.database = database
+        self.config = config
+        self.exporter = exporter
         self._tasks: dict[str, TaskRecord] = {}
         self._build_ui()
         self.refresh()
@@ -53,8 +65,12 @@ class HistoryPage(QWidget):
         self.status_filter.currentIndexChanged.connect(self.refresh)
         refresh_button = QPushButton("刷新")
         refresh_button.clicked.connect(self.refresh)
+        self.export_button = QPushButton("导出选中结果…")
+        self.export_button.setObjectName("primary")
+        self.export_button.setEnabled(False)
+        self.export_button.setToolTip("直接使用 SQLite 中保存的结果和时间轴进行导出。")
+        self.export_button.clicked.connect(self._export_selected)
         requeue = QPushButton("重新加入队列")
-        requeue.setObjectName("primary")
         requeue.clicked.connect(self._requeue)
         delete = QPushButton("删除历史")
         delete.setObjectName("danger")
@@ -62,6 +78,7 @@ class HistoryPage(QWidget):
         filters.addWidget(self.search_edit, 1)
         filters.addWidget(self.status_filter)
         filters.addWidget(refresh_button)
+        filters.addWidget(self.export_button)
         filters.addWidget(requeue)
         filters.addWidget(delete)
         root.addLayout(filters)
@@ -86,15 +103,29 @@ class HistoryPage(QWidget):
         detail_widget = QWidget()
         detail_layout = QVBoxLayout(detail_widget)
         detail_layout.addWidget(QLabel("结果详情"))
+        detail_tabs = QTabWidget()
         self.detail = QTextEdit()
         self.detail.setReadOnly(True)
         self.detail.setPlaceholderText("选择一条历史记录查看结果。")
-        detail_layout.addWidget(self.detail)
+        detail_tabs.addTab(self.detail, "文本与摘要")
+
+        self.timeline_table = QTableWidget(0, 4)
+        self.timeline_table.setHorizontalHeaderLabels(["开始", "结束", "句段文本", "语言 / 置信度"])
+        self.timeline_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.timeline_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        timeline_header = self.timeline_table.horizontalHeader()
+        timeline_header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        timeline_header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        timeline_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        timeline_header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        detail_tabs.addTab(self.timeline_table, "句段时间轴")
+        detail_layout.addWidget(detail_tabs)
         splitter.addWidget(detail_widget)
         splitter.setSizes([450, 220])
         root.addWidget(splitter, 1)
 
     def refresh(self) -> None:
+        self.export_button.setEnabled(False)
         query = self.search_edit.text().strip().lower() if hasattr(self, "search_edit") else ""
         status_value = self.status_filter.currentData() if hasattr(self, "status_filter") else None
         tasks = self.database.list_tasks()
@@ -133,18 +164,82 @@ class HistoryPage(QWidget):
 
     def _show_detail(self) -> None:
         task = self._selected()
+        self.export_button.setEnabled(bool(task and task.result))
         if not task:
             self.detail.clear()
+            self.timeline_table.setRowCount(0)
             return
-        result_text = task.result.text if task.result else "（无结果）"
+        result = task.result
+        result_text = result.text if result else "（无结果）"
+        result_summary = ""
+        if result:
+            result_summary = (
+                f"时长：{result.duration_s:.3f} 秒\n"
+                f"句段：{len(result.sentences)} 条 · 词级时间戳：{len(result.words)} 条 · "
+                f"VAD 分段：{len(result.vad_segments_ms)} 条\n"
+            )
         detail = (
             f"源文件：{task.source_path}\n"
             f"状态：{STATUS_LABELS[task.status]}\n"
             f"模型：{task.model_snapshot or '—'}\n"
-            f"错误：{task.error or '—'}\n\n"
+            f"错误：{task.error or '—'}\n"
+            f"{result_summary}\n"
             f"{result_text}"
         )
         self.detail.setPlainText(detail)
+        self._show_timeline(task)
+
+    @staticmethod
+    def _time_label(milliseconds: int) -> str:
+        hours, remainder = divmod(max(0, milliseconds), 3_600_000)
+        minutes, remainder = divmod(remainder, 60_000)
+        seconds, millis = divmod(remainder, 1000)
+        return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{millis:03d}"
+
+    def _show_timeline(self, task: TaskRecord) -> None:
+        sentences = task.result.sentences if task.result else []
+        self.timeline_table.setUpdatesEnabled(False)
+        try:
+            self.timeline_table.setRowCount(len(sentences))
+            for row, sentence in enumerate(sentences):
+                confidence = sentence.get("asr_confidence")
+                language = sentence.get("lang") or "—"
+                if confidence is None:
+                    info = language
+                else:
+                    try:
+                        confidence_text = f"{float(confidence):.3f}"
+                    except (TypeError, ValueError):
+                        confidence_text = str(confidence)
+                    info = f"{language} / {confidence_text}"
+                values = (
+                    self._time_label(int(sentence.get("start_ms", 0))),
+                    self._time_label(int(sentence.get("end_ms", 0))),
+                    str(sentence.get("text", "")),
+                    info,
+                )
+                for column, value in enumerate(values):
+                    self.timeline_table.setItem(row, column, QTableWidgetItem(value))
+        finally:
+            self.timeline_table.setUpdatesEnabled(True)
+
+    def _export_selected(self) -> None:
+        task = self._selected()
+        if not task or not task.result:
+            return
+        output_dir = QFileDialog.getExistingDirectory(self, "选择导出目录", self.config.output_dir)
+        if not output_dir:
+            return
+        formats = self.exporter.enabled_formats(self.config)
+        if not formats:
+            QMessageBox.warning(self, "没有导出格式", "请在设置页至少启用一种导出格式。")
+            return
+        try:
+            paths = self.exporter.export(task, output_dir, formats)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "导出失败", str(exc))
+            return
+        QMessageBox.information(self, "导出完成", "已写入：\n" + "\n".join(str(path) for path in paths))
 
     def _requeue(self) -> None:
         task = self._selected()
