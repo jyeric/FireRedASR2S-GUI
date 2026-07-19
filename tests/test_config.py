@@ -20,12 +20,17 @@ class AppConfigTests(unittest.TestCase):
         self.assertEqual(config.speech_threshold, 0.2)
         self.assertEqual(config.merge_silence_frame, 50)
         self.assertTrue(config.write_srt)
+        self.assertTrue(config.write_ass)
         self.assertTrue(config.write_textgrid)
 
     def test_unknown_settings_are_ignored(self):
         config = AppConfig.from_dict({"beam_size": 7, "future_option": True})
         self.assertEqual(config.beam_size, 7)
         self.assertFalse(hasattr(config, "future_option"))
+
+    def test_legacy_half_setting_migrates_to_auto_precision(self):
+        config = AppConfig.from_dict({"asr_use_half": True})
+        self.assertEqual(config.asr_precision, "auto")
 
     def test_cpu_sync_disables_gpu_and_half(self):
         config = AppConfig(compute_device="cpu", asr_use_half=True)
@@ -41,6 +46,7 @@ class AppConfigTests(unittest.TestCase):
         errors = config.validate()
         self.assertTrue(any("speech_threshold" in error for error in errors))
         self.assertTrue(any("asr_batch_size" in error for error in errors))
+        self.assertTrue(AppConfig(asr_precision="invalid").validate())
 
 
 if __name__ == "__main__":

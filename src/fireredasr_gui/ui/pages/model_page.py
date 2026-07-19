@@ -163,6 +163,27 @@ class ModelPage(QWidget):
             combo = QComboBox()
             self.pipeline_combos[key] = combo
             form.addRow(label, combo)
+
+        precision_panel = QWidget()
+        precision_layout = QVBoxLayout(precision_panel)
+        precision_layout.setContentsMargins(10, 8, 10, 8)
+        precision_layout.setSpacing(4)
+        precision_panel.setObjectName("precisionPanel")
+        self.precision_combo = QComboBox()
+        self.precision_combo.addItem("自动半精度 · BF16 优先，否则 FP16", "auto")
+        self.precision_combo.addItem("FP32 · 全精度（显存占用最高）", "fp32")
+        self.precision_combo.addItem("FP16 · 明确使用 16 位浮点", "fp16")
+        self.precision_combo.addItem("BF16 · 明确使用 Brain Float 16", "bf16")
+        self.precision_combo.setObjectName("precisionCombo")
+        self.precision_hint = QLabel()
+        self.precision_hint.setWordWrap(True)
+        self.precision_hint.setObjectName("precisionHint")
+        precision_layout.addWidget(self.precision_combo)
+        precision_layout.addWidget(self.precision_hint)
+        self.precision_combo.currentIndexChanged.connect(self._on_precision_changed)
+        form.addRow("ASR 推理精度（重要）", precision_panel)
+        self.refresh_precision_from_config()
+
         controls = QHBoxLayout()
         self.load_button = QPushButton("加载所选流水线")
         self.load_button.setObjectName("primary")
@@ -174,6 +195,7 @@ class ModelPage(QWidget):
         self.cancel_button.setEnabled(False)
         self.cancel_button.clicked.connect(self.cancel_event.set)
         self.unload_button = QPushButton("卸载当前模型")
+        self.unload_button.setEnabled(False)
         self.unload_button.clicked.connect(self._unload_pipeline)
         self.pipeline_state = QLabel(f"后端：{self.backend.backend_name} · 未加载")
         controls.addWidget(self.load_button)
@@ -289,9 +311,8 @@ class ModelPage(QWidget):
                 if item is not None
             }
             if model.id in loaded_ids:
-                self.backend.unload_pipeline()
-                self.pipeline_state.setText(f"后端：{self.backend.backend_name} · 未加载")
-                self.pipeline_changed.emit("未加载")
+                QMessageBox.information(self, "模型正在使用", "请先点击“卸载当前模型”，再移除这条记录。")
+                return
         self.database.delete_model(model.id)
         self.refresh_models()
 
@@ -358,6 +379,7 @@ class ModelPage(QWidget):
         self.thread_pool.start(worker)
 
     def _on_load_progress(self, value: int, message: str) -> None:
+        self.load_progress.setRange(0, 100)
         self.load_progress.setValue(value)
         self.load_progress.setFormat(f"{value}% · {message}")
 
@@ -368,23 +390,87 @@ class ModelPage(QWidget):
     def _on_load_finished(self) -> None:
         self.load_button.setEnabled(not self._task_busy)
         self.demo_button.setEnabled(not self._task_busy)
-        self.unload_button.setEnabled(not self._task_busy)
+        self.unload_button.setEnabled(not self._task_busy and self.backend.loaded_pipeline is not None)
         self.cancel_button.setEnabled(False)
         self._active_worker = None
 
     def _unload_pipeline(self) -> None:
-        if self._task_busy:
+        if self._task_busy or self._active_worker is not None:
             return
-        self.backend.unload_pipeline()
+        if self.backend.loaded_pipeline is None:
+            self._apply_unloaded_state()
+            return
+        self.load_button.setEnabled(False)
+        self.demo_button.setEnabled(False)
+        self.unload_button.setEnabled(False)
+        self.pipeline_state.setText("正在卸载模型并释放内存/显存…")
+        self.load_progress.setRange(0, 0)
+        self.load_progress.setFormat("正在卸载…")
+
+        def operation(progress):
+            del progress
+            self.backend.unload_pipeline()
+            return True
+
+        worker = OperationWorker(operation)
+        worker.signals.result.connect(lambda _: self._apply_unloaded_state())
+        worker.signals.error.connect(self._on_unload_error)
+        worker.signals.finished.connect(self._on_unload_finished)
+        self._active_worker = worker
+        self.thread_pool.start(worker)
+
+    def _apply_unloaded_state(self) -> None:
+        self.load_progress.setRange(0, 100)
         self.load_progress.setValue(0)
         self.load_progress.setFormat("未加载")
         self.pipeline_state.setText(f"后端：{self.backend.backend_name} · 未加载")
         self.pipeline_changed.emit("未加载")
+
+    def _on_unload_error(self, message: str) -> None:
+        self.load_progress.setRange(0, 100)
+        self.pipeline_state.setText("卸载失败")
+        QMessageBox.warning(self, "模型卸载失败", message)
+
+    def _on_unload_finished(self) -> None:
+        self._active_worker = None
+        self.load_button.setEnabled(not self._task_busy)
+        self.demo_button.setEnabled(not self._task_busy)
+        self.unload_button.setEnabled(not self._task_busy and self.backend.loaded_pipeline is not None)
+
+    def refresh_precision_from_config(self) -> None:
+        self.precision_combo.blockSignals(True)
+        precision = self.config.asr_precision
+        if precision == "fp32" and self.config.asr_use_half:
+            precision = "auto"
+        index = self.precision_combo.findData(precision)
+        self.precision_combo.setCurrentIndex(max(index, 0))
+        self.precision_combo.blockSignals(False)
+        self._update_precision_hint()
+
+    def _on_precision_changed(self) -> None:
+        self.config.asr_precision = str(self.precision_combo.currentData())
+        self.config.sync_precision_flag()
+        self.settings_store.save(self.config)
+        self._update_precision_hint()
+
+    def _update_precision_hint(self) -> None:
+        precision = str(self.precision_combo.currentData())
+        if self.config.compute_device == "cpu" and precision != "fp32":
+            text = "当前为 CPU 模式，后端会回退到 FP32；精确半精度仅用于 CUDA。"
+        elif precision == "auto":
+            text = "自动模式沿用官方策略：GPU 支持 BF16 时使用 BF16，否则使用 FP16。"
+        elif precision == "fp16":
+            text = "强制模型和声学特征使用 FP16，显存占用低于 FP32。"
+        elif precision == "bf16":
+            text = "强制使用 BF16；不支持 BF16 的 GPU 会在加载前明确报错。"
+        else:
+            text = "FP32 精度最高，但 AED/LLM 会占用更多显存。8 GB 显存建议选择半精度。"
+        self.precision_hint.setText(text)
 
     def set_task_busy(self, busy: bool) -> None:
         self._task_busy = busy
         loading = self._active_worker is not None
         self.load_button.setEnabled(not busy and not loading)
         self.demo_button.setEnabled(not busy and not loading)
-        self.unload_button.setEnabled(not busy and not loading)
+        self.unload_button.setEnabled(not busy and not loading and self.backend.loaded_pipeline is not None)
         self.remove_button.setEnabled(not busy)

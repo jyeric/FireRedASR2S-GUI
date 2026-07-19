@@ -64,11 +64,13 @@ F:\project\fireredasr\.venv\Scripts\python.exe
 
 在 8 GB 显存设备上，建议 AED 使用半精度并让 LID/Punc 使用 CPU，避免辅助模型与 AED 同时占满显存。
 
+模型页会突出显示 ASR 精度，可明确选择 FP32、FP16、BF16，或选择“自动半精度”。自动模式与官方实现一致：GPU 支持 BF16 时优先 BF16，否则使用 FP16；CPU 模式会回退到 FP32。
+
 ### 转写任务
 
 支持文件对话框、文件夹递归扫描和拖拽。受支持的扩展名包括 WAV、MP3、FLAC、M4A、AAC、OGG、WMA、MP4、MKV、MOV、AVI 和 WebM。真实后端调用系统 ffmpeg，将输入转换到临时的 16kHz、16-bit、单声道 PCM WAV；临时文件在单项任务结束后清理。
 
-任务按表格顺序串行执行，避免未来多个模型任务同时争用显存。结果可以编辑并导出 TXT、SRT、JSON、JSONL 和 TextGrid；实际启用格式由设置页决定。
+任务按表格顺序串行执行，避免未来多个模型任务同时争用显存。结果可以编辑并导出 TXT、SRT、ASS、JSON、JSONL 和 TextGrid；实际启用格式由设置页决定。
 
 ### 任务历史
 
@@ -86,7 +88,7 @@ F:\project\fireredasr\.venv\Scripts\python.exe
 .\run_tests.ps1
 ```
 
-测试覆盖参数默认值与范围、任务状态机、模型目录校验、SQLite 中断恢复、设置持久化、五种导出格式、后端路由和 Qt 界面。实际加载 4.7 GB AED 权重的集成测试默认跳过，需要显式执行：
+测试覆盖参数默认值与范围、任务状态机、模型目录校验、SQLite 中断恢复、设置持久化、六种导出格式、后端路由和 Qt 界面。实际加载 4.7 GB AED 权重的集成测试默认跳过，需要显式执行：
 
 ```powershell
 $env:FIREREDASR_RUN_INTEGRATION = "1"

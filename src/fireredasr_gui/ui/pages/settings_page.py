@@ -190,11 +190,16 @@ class SettingsPage(QWidget):
         self._update_applicability()
         self._apply_compute_device()
 
+    def refresh_from_config(self) -> None:
+        self._load_config(self.config)
+
     def _read_config(self) -> AppConfig:
         payload = self.config.to_dict()
         for key, control in self.controls.items():
             payload[key] = self._control_value(control)
-        return AppConfig.from_dict(payload)
+        config = AppConfig.from_dict(payload)
+        config.sync_precision_flag()
+        return config
 
     def _apply_compute_device(self) -> None:
         device_control = self.controls.get("compute_device")
@@ -209,9 +214,11 @@ class SettingsPage(QWidget):
                 if isinstance(control, QCheckBox):
                     control.setChecked(enabled)
         if device == "cpu":
-            half = self.controls.get("asr_use_half")
-            if isinstance(half, QCheckBox):
-                half.setChecked(False)
+            precision = self.controls.get("asr_precision")
+            if isinstance(precision, QComboBox):
+                fp32_index = precision.findData("fp32")
+                if fp32_index >= 0:
+                    precision.setCurrentIndex(fp32_index)
 
     def _update_applicability(self) -> None:
         asr_control = self.controls.get("asr_type")

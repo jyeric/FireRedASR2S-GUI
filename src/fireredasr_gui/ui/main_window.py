@@ -35,6 +35,7 @@ class MainWindow(QMainWindow):
 
     def _build_ui(self) -> None:
         central = QWidget()
+        central.setObjectName("appRoot")
         layout = QHBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -67,6 +68,7 @@ class MainWindow(QMainWindow):
         sidebar_layout.addWidget(mode)
 
         self.pages = QStackedWidget()
+        self.pages.setObjectName("pageStack")
         self.model_page = ModelPage(
             self.context.database,
             self.context.backend,
@@ -83,6 +85,7 @@ class MainWindow(QMainWindow):
         self.settings_page = SettingsPage(self.context.config, self.context.settings_store)
         for page in (self.model_page, self.transcription_page, self.history_page, self.settings_page):
             wrapper = QWidget()
+            wrapper.setObjectName("pageContainer")
             wrapper_layout = QVBoxLayout(wrapper)
             wrapper_layout.setContentsMargins(24, 20, 24, 18)
             wrapper_layout.addWidget(page)
@@ -101,7 +104,11 @@ class MainWindow(QMainWindow):
         self.transcription_page.processing_changed.connect(self.model_page.set_task_busy)
         self.transcription_page.history_changed.connect(self.history_page.refresh)
         self.history_page.requeue_requested.connect(self._requeue_from_history)
-        self.settings_page.saved.connect(lambda _: self.statusBar().showMessage("设置已保存", 3000))
+        self.settings_page.saved.connect(self._on_settings_saved)
+
+    def _on_settings_saved(self, _config) -> None:
+        self.model_page.refresh_precision_from_config()
+        self.statusBar().showMessage("设置已保存", 3000)
 
     def _show_page(self, index: int) -> None:
         self.pages.setCurrentIndex(index)
@@ -110,6 +117,8 @@ class MainWindow(QMainWindow):
             button.setChecked(True)
         if index == 2:
             self.history_page.refresh()
+        elif index == 3:
+            self.settings_page.refresh_from_config()
 
     def _requeue_from_history(self, source_path: str) -> None:
         self.transcription_page.enqueue_existing_path(source_path)

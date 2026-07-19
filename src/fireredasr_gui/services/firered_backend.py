@@ -59,6 +59,13 @@ class FireRedBackend:
             return False
         return requested and cuda_available
 
+    @staticmethod
+    def _effective_precision(config: AppConfig) -> str:
+        # Preserve settings written by GUI 0.2.0, which only had use_half.
+        if config.asr_precision == "fp32" and config.asr_use_half:
+            return "auto"
+        return config.asr_precision
+
     @classmethod
     def build_system_config(cls, selection: PipelineSelection, config: AppConfig):
         """Map the GUI schema to the official FireRedASR2S config objects."""
@@ -82,9 +89,13 @@ class FireRedBackend:
         lid_gpu = cls._use_gpu(config.lid_use_gpu, config.compute_device, cuda_available)
         punc_gpu = cls._use_gpu(config.punc_use_gpu, config.compute_device, cuda_available)
 
+        precision = cls._effective_precision(config)
+        if precision == "bf16" and asr_gpu and not torch.cuda.is_bf16_supported():
+            raise BackendError("当前 GPU/PyTorch 不支持 BF16，请选择 FP16、FP32 或自动。")
+
         asr_config = FireRedAsr2Config(
             use_gpu=asr_gpu,
-            use_half=config.asr_use_half and asr_gpu,
+            use_half=precision != "fp32" and asr_gpu,
             beam_size=config.beam_size,
             nbest=config.nbest,
             decode_max_len=config.decode_max_len,
@@ -162,6 +173,7 @@ class FireRedBackend:
                     from fireredasr2s import FireRedAsr2System
                     system = FireRedAsr2System(system_config)
                 self._apply_system_compatibility(system, selection)
+                self._apply_requested_precision(system, config)
             except Exception as exc:
                 self._release_system()
                 raise BackendError(f"模型加载失败：{exc}") from exc
@@ -192,6 +204,40 @@ class FireRedBackend:
             return results
 
         system.asr.transcribe = transcribe_with_nullable_confidence
+
+    @classmethod
+    def _apply_requested_precision(cls, system: Any, config: AppConfig) -> None:
+        """Force exact FP16/BF16 when requested instead of upstream auto mode."""
+
+        precision = cls._effective_precision(config)
+        if precision not in {"fp16", "bf16"} or not hasattr(system, "asr"):
+            return
+        if not getattr(system.asr.config, "use_gpu", False):
+            return
+
+        import torch
+
+        dtype = torch.float16 if precision == "fp16" else torch.bfloat16
+        model = getattr(system.asr, "model", None)
+        if model is not None:
+            model.to(dtype=dtype)
+        external_lm = getattr(system.asr, "elm", None)
+        if external_lm is not None:
+            external_lm.to(dtype=dtype)
+
+        original_extractor = system.asr.feat_extractor
+
+        def typed_feature_extractor(*args, **kwargs):
+            values = list(original_extractor(*args, **kwargs))
+            if values and values[0] is not None:
+                values[0] = values[0].to(dtype=dtype)
+            return tuple(values)
+
+        system.asr.feat_extractor = typed_feature_extractor
+        # Features are now cast explicitly, so disable upstream's automatic
+        # BF16-first branch in FireRedAsr2.transcribe.
+        system.asr.config.use_half = False
+        system.asr.gui_precision = precision
 
     def transcribe(
         self,

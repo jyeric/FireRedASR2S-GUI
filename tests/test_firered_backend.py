@@ -2,6 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
+
+import torch
 
 from fireredasr_gui.domain.config import AppConfig
 from fireredasr_gui.domain.models import ModelRecord, ModelType
@@ -45,6 +48,18 @@ class FakeLlmAsr:
 class FakeLlmSystem:
     def __init__(self):
         self.asr = FakeLlmAsr()
+
+
+class FakePrecisionSystem:
+    def __init__(self):
+        self.asr = SimpleNamespace(
+            config=SimpleNamespace(use_gpu=True, use_half=True),
+            model=torch.nn.Linear(2, 2),
+            elm=None,
+            feat_extractor=lambda *_args, **_kwargs: (
+                torch.ones(1, 2), torch.ones(1, dtype=torch.long), [], [], []
+            ),
+        )
 
 
 class FireRedBackendTests(unittest.TestCase):
@@ -131,6 +146,18 @@ class FireRedBackendTests(unittest.TestCase):
         result = system.asr.transcribe([], [])
         self.assertIn("confidence", result[0])
         self.assertIsNone(result[0]["confidence"])
+
+    def test_exact_precision_casts_model_and_features(self):
+        for precision, expected_dtype in (("fp16", torch.float16), ("bf16", torch.bfloat16)):
+            with self.subTest(precision=precision):
+                system = FakePrecisionSystem()
+                config = AppConfig(asr_precision=precision, asr_use_half=True)
+                FireRedBackend._apply_requested_precision(system, config)
+                self.assertEqual(system.asr.model.weight.dtype, expected_dtype)
+                self.assertFalse(system.asr.config.use_half)
+                features = system.asr.feat_extractor([], [])[0]
+                self.assertEqual(features.dtype, expected_dtype)
+                self.assertEqual(system.asr.gui_precision, precision)
 
 
 if __name__ == "__main__":

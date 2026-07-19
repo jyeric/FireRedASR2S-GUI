@@ -429,6 +429,7 @@ class TranscriptionPage(QWidget):
             name for name, enabled in (
                 ("txt", self.config.write_txt),
                 ("srt", self.config.write_srt),
+                ("ass", self.config.write_ass),
                 ("json", self.config.write_json),
                 ("jsonl", self.config.write_jsonl),
                 ("textgrid", self.config.write_textgrid),

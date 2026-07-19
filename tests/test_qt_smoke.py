@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication
 from fireredasr_gui.domain.config import AppConfig, PARAMETER_SPECS
 from fireredasr_gui.domain.tasks import TaskStatus
 from fireredasr_gui.infrastructure import AppDatabase, AppPaths, SettingsStore
-from fireredasr_gui.services import MockBackend, ResultExporter
+from fireredasr_gui.services import BackendRouter, MockBackend, ResultExporter
 from fireredasr_gui.ui.main_window import MainWindow
 
 
@@ -34,7 +34,8 @@ class QtSmokeTests(unittest.TestCase):
         )
         paths.ensure()
         self.database = AppDatabase(paths.database_path)
-        self.backend = MockBackend(delay=0.001)
+        self.demo_backend = MockBackend(delay=0.001)
+        self.backend = BackendRouter(MockBackend(delay=0), self.demo_backend)
         self.context = SimpleNamespace(
             paths=paths,
             database=self.database,
@@ -90,6 +91,28 @@ class QtSmokeTests(unittest.TestCase):
         task = next(iter(page.tasks.values()))
         self.assertIn("qt-smoke", task.result.text)
         self.assertTrue(self.database.get_task(task.id).result)
+
+    def test_precision_control_is_prominent_and_persisted(self):
+        page = self.window.model_page
+        fp16_index = page.precision_combo.findData("fp16")
+        page.precision_combo.setCurrentIndex(fp16_index)
+        self.assertTrue(self.context.config.asr_use_half)
+        self.assertEqual(self.context.config.asr_precision, "fp16")
+        self.assertTrue(self.context.settings_store.load().asr_use_half)
+        self.assertEqual(self.context.settings_store.load().asr_precision, "fp16")
+        self.assertIn("FP16", page.precision_hint.text())
+        self.window._show_page(3)
+        self.assertEqual(self.window.settings_page.controls["asr_precision"].currentData(), "fp16")
+
+    def test_unload_button_clears_loaded_pipeline_and_ui(self):
+        page = self.window.model_page
+        page.demo_button.click()
+        self.assertTrue(self.wait_until(lambda: self.backend.loaded_pipeline is not None))
+        self.assertTrue(self.wait_until(page.unload_button.isEnabled))
+        page.unload_button.click()
+        self.assertTrue(self.wait_until(lambda: self.backend.loaded_pipeline is None))
+        self.assertTrue(self.wait_until(lambda: "未加载" in page.pipeline_state.text()))
+        self.assertFalse(page.unload_button.isEnabled())
 
 
 if __name__ == "__main__":

@@ -22,12 +22,16 @@ class ExporterTests(unittest.TestCase):
     def test_all_supported_formats(self):
         with tempfile.TemporaryDirectory() as temp:
             paths = ResultExporter().export(
-                self._task(), temp, {"txt", "srt", "json", "jsonl", "textgrid"}
+                self._task(), temp, {"txt", "srt", "ass", "json", "jsonl", "textgrid"}
             )
-            self.assertEqual(len(paths), 5)
+            self.assertEqual(len(paths), 6)
             self.assertTrue(all(path.exists() for path in paths))
             srt = next(path for path in paths if path.suffix == ".srt").read_text(encoding="utf-8-sig")
             self.assertIn("00:00:00,100 --> 00:00:01,800", srt)
+            ass = next(path for path in paths if path.suffix == ".ass").read_text(encoding="utf-8-sig")
+            self.assertIn("[V4+ Styles]", ass)
+            self.assertIn("Dialogue: 0,0:00:00.10,0:00:01.80", ass)
+            self.assertIn("你好，世界。", ass)
             payload = json.loads(next(path for path in paths if path.suffix == ".json").read_text(encoding="utf-8"))
             self.assertEqual(payload["result"]["text"], "你好，世界。")
 

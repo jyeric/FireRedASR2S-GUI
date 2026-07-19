@@ -29,6 +29,7 @@ class AppConfig:
     asr_model_dir: str = ""
     asr_use_gpu: bool = True
     asr_use_half: bool = False
+    asr_precision: str = "fp32"
     asr_batch_size: int = 1
     beam_size: int = 3
     decode_max_len: int = 0
@@ -81,6 +82,7 @@ class AppConfig:
     output_dir: str = "output"
     write_textgrid: bool = True
     write_srt: bool = True
+    write_ass: bool = True
     write_txt: bool = True
     write_json: bool = True
     write_jsonl: bool = True
@@ -92,7 +94,10 @@ class AppConfig:
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> "AppConfig":
         allowed = {field.name for field in fields(cls)}
-        return cls(**{key: item for key, item in value.items() if key in allowed})
+        data = {key: item for key, item in value.items() if key in allowed}
+        if "asr_precision" not in data and data.get("asr_use_half"):
+            data["asr_precision"] = "auto"
+        return cls(**data)
 
     def validate(self) -> list[str]:
         errors: list[str] = []
@@ -100,6 +105,8 @@ class AppConfig:
             errors.append("compute_device must be auto, cpu, or cuda")
         if self.asr_type not in {"aed", "llm"}:
             errors.append("asr_type must be aed or llm")
+        if self.asr_precision not in {"auto", "fp32", "fp16", "bf16"}:
+            errors.append("asr_precision must be auto, fp32, fp16, or bf16")
         for spec in PARAMETER_SPECS:
             value = getattr(self, spec.key)
             if spec.minimum is not None and isinstance(value, (int, float)) and value < spec.minimum:
@@ -120,6 +127,9 @@ class AppConfig:
             self.vad_use_gpu = True
             self.lid_use_gpu = True
             self.punc_use_gpu = True
+
+    def sync_precision_flag(self) -> None:
+        self.asr_use_half = self.asr_precision != "fp32"
 
 
 def _spec(
@@ -148,7 +158,7 @@ PARAMETER_SPECS: tuple[ParameterSpec, ...] = (
     _spec("asr_type", "ASR 模型类型", "基础", "choice", "选择 FireRedASR2-AED 或 FireRedASR2-LLM。", choices=(("aed", "AED"), ("llm", "LLM"))),
     _spec("asr_model_dir", "ASR 模型目录", "基础", "path", "符合所选 FireRedASR2 类型的本地目录。"),
     _spec("asr_use_gpu", "ASR 使用 GPU", "ASR 通用", "bool", "对应 --asr_use_gpu。"),
-    _spec("asr_use_half", "ASR 半精度", "ASR 通用", "bool", "对应 --asr_use_half；CPU 模式自动关闭。"),
+    _spec("asr_precision", "ASR 推理精度", "ASR 通用", "choice", "指定自动半精度、FP32、FP16 或 BF16；CPU 总是使用 FP32。", choices=(("auto", "自动半精度"), ("fp32", "FP32"), ("fp16", "FP16"), ("bf16", "BF16"))),
     _spec("asr_batch_size", "ASR 批大小", "ASR 通用", "int", "对应 --asr_batch_size。", 1, 1024),
     _spec("beam_size", "Beam Size", "ASR 通用", "int", "束搜索大小。", 1, 100),
     _spec("decode_max_len", "最大解码长度", "ASR 通用", "int", "0 表示使用模型默认策略。", 0, 100000),
@@ -187,6 +197,7 @@ PARAMETER_SPECS: tuple[ParameterSpec, ...] = (
     _spec("output_dir", "默认输出目录", "输入输出", "path", "任务导出的默认目录。"),
     _spec("write_txt", "导出 TXT", "输入输出", "bool", "默认写入纯文本。"),
     _spec("write_srt", "导出 SRT", "输入输出", "bool", "默认写入字幕文件。"),
+    _spec("write_ass", "导出 ASS", "输入输出", "bool", "默认写入带样式的 ASS 字幕文件。"),
     _spec("write_json", "导出 JSON", "输入输出", "bool", "默认写入单任务 JSON。"),
     _spec("write_jsonl", "导出 JSONL", "输入输出", "bool", "默认追加批量 JSONL。"),
     _spec("write_textgrid", "导出 TextGrid", "输入输出", "bool", "默认写入 Praat TextGrid。"),

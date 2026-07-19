@@ -42,6 +42,7 @@ class FireRedBackendIntegrationTests(unittest.TestCase):
             compute_device="auto",
             asr_use_gpu=True,
             asr_use_half=True,
+            asr_precision="fp16",
             vad_use_gpu=True,
             lid_use_gpu=False,
             punc_use_gpu=False,
@@ -54,6 +55,7 @@ class FireRedBackendIntegrationTests(unittest.TestCase):
         progress = []
         try:
             backend.load_pipeline(selection, config, lambda value, _: progress.append(value), Event())
+            self.assertEqual(backend._system.asr.gui_precision, "fp16")
             result = backend.transcribe(TaskRecord(str(audio)), config, lambda value, _: progress.append(value), Event())
         finally:
             backend.shutdown()
