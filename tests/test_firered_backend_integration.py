@@ -7,7 +7,7 @@ from fireredasr_gui.domain.config import AppConfig
 from fireredasr_gui.domain.models import ModelRecord, ModelType
 from fireredasr_gui.domain.tasks import TaskRecord
 from fireredasr_gui.services.backend import PipelineSelection
-from fireredasr_gui.services.firered_backend import FireRedBackend
+from fireredasr_gui.services.process_backend import ProcessFireRedBackend
 
 
 RUN_INTEGRATION = os.environ.get("FIREREDASR_RUN_INTEGRATION") == "1"
@@ -15,6 +15,36 @@ RUN_INTEGRATION = os.environ.get("FIREREDASR_RUN_INTEGRATION") == "1"
 
 @unittest.skipUnless(RUN_INTEGRATION, "set FIREREDASR_RUN_INTEGRATION=1 to load real weights")
 class FireRedBackendIntegrationTests(unittest.TestCase):
+    def test_fp16_uses_materially_less_asr_cuda_memory_than_fp32(self):
+        root = Path(__file__).resolve().parents[2]
+        aed_dir = root / "pretrained_models" / "FireRedASR2-AED"
+        selection = PipelineSelection(
+            asr=ModelRecord("FireRedASR2-AED", ModelType.AED, str(aed_dir)),
+        )
+        allocated = {}
+        backend = ProcessFireRedBackend()
+        try:
+            for precision in ("fp16", "fp32"):
+                config = AppConfig(
+                    compute_device="auto",
+                    asr_use_gpu=True,
+                    asr_use_half=precision != "fp32",
+                    asr_precision=precision,
+                    enable_vad=False,
+                    enable_lid=False,
+                    enable_punc=False,
+                    return_timestamp=False,
+                )
+                backend.load_pipeline(selection, config, lambda *_: None, Event())
+                allocated[precision] = backend.runtime_info["cuda_allocated_mb"]
+                backend.unload_pipeline()
+                self.assertFalse(backend.is_worker_alive)
+        finally:
+            backend.shutdown()
+
+        self.assertGreater(allocated["fp32"], 0)
+        self.assertLess(allocated["fp16"], allocated["fp32"] * 0.7, allocated)
+
     def test_real_full_pipeline_transcription(self):
         root = Path(__file__).resolve().parents[2]
         aed_dir = root / "pretrained_models" / "FireRedASR2-AED"
@@ -51,12 +81,19 @@ class FireRedBackendIntegrationTests(unittest.TestCase):
             enable_punc=True,
             return_timestamp=False,
         )
-        backend = FireRedBackend()
+        backend = ProcessFireRedBackend()
         progress = []
         try:
             backend.load_pipeline(selection, config, lambda value, _: progress.append(value), Event())
-            self.assertEqual(backend._system.asr.gui_precision, "fp16")
+            self.assertIsNotNone(backend.worker_pid)
+            self.assertEqual(backend.runtime_info["precision"], "fp16")
+            self.assertGreater(backend.runtime_info.get("cuda_allocated_mb", 0), 0)
+            self.assertEqual(backend.runtime_info["devices"]["LID"], "CPU")
+            self.assertEqual(backend.runtime_info["devices"]["Punc"], "CPU")
             result = backend.transcribe(TaskRecord(str(audio)), config, lambda value, _: progress.append(value), Event())
+            backend.unload_pipeline()
+            self.assertFalse(backend.is_worker_alive)
+            self.assertIsNone(backend.worker_pid)
         finally:
             backend.shutdown()
 

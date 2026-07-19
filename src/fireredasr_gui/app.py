@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from fireredasr_gui.domain.config import AppConfig
 from fireredasr_gui.infrastructure import AppDatabase, AppPaths, SettingsStore
-from fireredasr_gui.services import BackendRouter, FireRedBackend, InferenceBackend, MockBackend, ResultExporter
+from fireredasr_gui.services import BackendRouter, InferenceBackend, MockBackend, ProcessFireRedBackend, ResultExporter
 from fireredasr_gui.ui.main_window import MainWindow
 from fireredasr_gui.ui.styles import APP_STYLE
 
@@ -39,7 +39,7 @@ def build_context() -> AppContext:
     config = store.load()
     if not config.output_dir or config.output_dir == "output":
         config.output_dir = str(paths.export_dir)
-    backend = BackendRouter(FireRedBackend(), MockBackend())
+    backend = BackendRouter(ProcessFireRedBackend(), MockBackend())
     return AppContext(paths, database, store, config, backend, ResultExporter())
 
 

@@ -53,7 +53,7 @@ F:\project\fireredasr\.venv\Scripts\python.exe
 - LLM：AED 公共文件之外，检查 `asr_encoder.pth.tar` 和 `Qwen2-7B-Instruct` 的配置、分词器、权重
 - VAD/LID/Punc：按各自官方加载入口检查必要文件
 
-设置中启用 VAD、LID 或 Punc 后，加载流水线时必须选择对应模型。加载完成后，所选流水线会驻留在后端对象中，后续任务持续复用，直到手动卸载、切换或退出。切换真实模型时会先释放旧权重，避免同时占用两份显存。
+设置中启用 VAD、LID 或 Punc 后，加载流水线时必须选择对应模型。加载完成后，所选流水线会驻留在独立推理进程中，后续任务持续复用。手动卸载、切换或退出时会结束该进程，由操作系统完整回收 Torch 的 RAM、CUDA 上下文和分配器缓存。
 
 当前仓库已具备完整真实测试组合：
 
@@ -64,7 +64,9 @@ F:\project\fireredasr\.venv\Scripts\python.exe
 
 在 8 GB 显存设备上，建议 AED 使用半精度并让 LID/Punc 使用 CPU，避免辅助模型与 AED 同时占满显存。
 
-模型页会突出显示 ASR 精度，可明确选择 FP32、FP16、BF16，或选择“自动半精度”。自动模式与官方实现一致：GPU 支持 BF16 时优先 BF16，否则使用 FP16；CPU 模式会回退到 FP32。
+“自动”设备模式在显存低于 12 GB 时会自动把 LID/Punc 放到 CPU，只让 ASR/VAD 使用 GPU；选择明确的 CUDA 模式才会按高级设置尝试把所有已勾选模块放入 GPU。
+
+模型页会突出显示 ASR 精度，可明确选择 FP32、FP16、BF16，或选择“自动半精度”。自动模式与官方实现一致：GPU 支持 BF16 时优先 BF16，否则使用 FP16；CPU 模式会回退到 FP32。精度只改变 ASR 模型的 CUDA 表示，VAD/LID/Punc 和模型加载阶段的 CPU 内存不随之减半。
 
 ### 转写任务
 

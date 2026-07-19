@@ -2,6 +2,9 @@ from __future__ import annotations
 
 
 def main() -> int:
+    import multiprocessing
+
+    multiprocessing.freeze_support()
     try:
         from fireredasr_gui.app import run
     except ModuleNotFoundError as exc:

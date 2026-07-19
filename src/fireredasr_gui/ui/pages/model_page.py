@@ -384,7 +384,18 @@ class ModelPage(QWidget):
         self.load_progress.setFormat(f"{value}% · {message}")
 
     def _on_loaded(self, selection: PipelineSelection) -> None:
-        self.pipeline_state.setText(f"后端：{self.backend.backend_name} · 已加载 {selection.display_name}")
+        runtime = getattr(self.backend, "runtime_info", {})
+        details = [f"后端：{self.backend.backend_name}", f"已加载 {selection.display_name}"]
+        if runtime.get("precision") and runtime.get("precision") != "mock":
+            details.append(str(runtime["precision"]).upper())
+        if runtime.get("cuda_allocated_mb") is not None:
+            details.append(f"CUDA 已分配 {runtime['cuda_allocated_mb']} MB")
+        if runtime.get("pid"):
+            details.append(f"PID {runtime['pid']}")
+        if runtime.get("devices"):
+            placement = ", ".join(f"{name}:{device}" for name, device in runtime["devices"].items())
+            details.append(placement)
+        self.pipeline_state.setText(" · ".join(details))
         self.pipeline_changed.emit(selection.display_name)
 
     def _on_load_finished(self) -> None:
@@ -422,8 +433,8 @@ class ModelPage(QWidget):
     def _apply_unloaded_state(self) -> None:
         self.load_progress.setRange(0, 100)
         self.load_progress.setValue(0)
-        self.load_progress.setFormat("未加载")
-        self.pipeline_state.setText(f"后端：{self.backend.backend_name} · 未加载")
+        self.load_progress.setFormat("已卸载")
+        self.pipeline_state.setText(f"后端：{self.backend.backend_name} · 未加载 · 推理进程已结束，内存/显存已释放")
         self.pipeline_changed.emit("未加载")
 
     def _on_unload_error(self, message: str) -> None:
@@ -460,9 +471,9 @@ class ModelPage(QWidget):
         elif precision == "auto":
             text = "自动模式沿用官方策略：GPU 支持 BF16 时使用 BF16，否则使用 FP16。"
         elif precision == "fp16":
-            text = "强制模型和声学特征使用 FP16，显存占用低于 FP32。"
+            text = "强制 ASR 模型和声学特征使用 FP16；降低的是 ASR CUDA 显存，不会减半辅助模型或加载峰值 RAM。"
         elif precision == "bf16":
-            text = "强制使用 BF16；不支持 BF16 的 GPU 会在加载前明确报错。"
+            text = "强制 ASR 使用 BF16；不支持 BF16 的 GPU 会报错，辅助模型和加载峰值 RAM 不受此选项影响。"
         else:
             text = "FP32 精度最高，但 AED/LLM 会占用更多显存。8 GB 显存建议选择半精度。"
         self.precision_hint.setText(text)

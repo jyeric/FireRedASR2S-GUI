@@ -23,6 +23,14 @@ class BackendRouter:
     def loaded_pipeline(self) -> PipelineSelection | None:
         return self._active.loaded_pipeline if self._active else None
 
+    @property
+    def worker_pid(self) -> int | None:
+        return getattr(self._active, "worker_pid", None) if self._active else None
+
+    @property
+    def runtime_info(self) -> dict:
+        return dict(getattr(self._active, "runtime_info", {})) if self._active else {}
+
     def load_pipeline(
         self,
         selection: PipelineSelection,

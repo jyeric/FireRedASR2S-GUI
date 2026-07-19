@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import torch
 
@@ -158,6 +159,19 @@ class FireRedBackendTests(unittest.TestCase):
                 features = system.asr.feat_extractor([], [])[0]
                 self.assertEqual(features.dtype, expected_dtype)
                 self.assertEqual(system.asr.gui_precision, precision)
+
+    def test_auto_device_keeps_large_aux_models_off_8gb_gpu(self):
+        selection = self._selection()
+        config = AppConfig(compute_device="auto", lid_use_gpu=True, punc_use_gpu=True)
+        properties = SimpleNamespace(total_memory=8 * 1024**3)
+        with patch("torch.cuda.is_available", return_value=True), patch(
+            "torch.cuda.get_device_properties", return_value=properties
+        ):
+            mapped = FireRedBackend.build_system_config(selection, config)
+        self.assertTrue(mapped.asr_config.use_gpu)
+        self.assertTrue(mapped.vad_config.use_gpu)
+        self.assertFalse(mapped.lid_config.use_gpu)
+        self.assertFalse(mapped.punc_config.use_gpu)
 
 
 if __name__ == "__main__":

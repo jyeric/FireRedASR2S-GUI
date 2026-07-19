@@ -89,6 +89,15 @@ class FireRedBackend:
         lid_gpu = cls._use_gpu(config.lid_use_gpu, config.compute_device, cuda_available)
         punc_gpu = cls._use_gpu(config.punc_use_gpu, config.compute_device, cuda_available)
 
+        # LID alone is ~3.3 GB in FP32. In automatic mode, keep large
+        # auxiliary models on CPU on sub-12-GB GPUs so ASR precision has a
+        # predictable effect and the full pipeline does not OOM.
+        if config.compute_device == "auto" and cuda_available:
+            total_vram = torch.cuda.get_device_properties(0).total_memory
+            if total_vram < 12 * 1024**3:
+                lid_gpu = False
+                punc_gpu = False
+
         precision = cls._effective_precision(config)
         if precision == "bf16" and asr_gpu and not torch.cuda.is_bf16_supported():
             raise BackendError("当前 GPU/PyTorch 不支持 BF16，请选择 FP16、FP32 或自动。")

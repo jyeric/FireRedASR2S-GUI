@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fireredasr2s-gui"
-version = "0.3.0"
+version = "0.4.0"
 description = "Independent PySide6 desktop GUI for FireRedASR2S"
 readme = "README.md"
 requires-python = ">=3.10"
