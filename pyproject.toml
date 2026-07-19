@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fireredasr2s-gui"
+version = "0.1.0"
+description = "Independent PySide6 desktop GUI for FireRedASR2S"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.7,<7",
+]
+
+[project.scripts]
+fireredasr2s-gui = "fireredasr_gui.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
