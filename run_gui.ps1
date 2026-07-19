@@ -8,17 +8,16 @@ if (-not (Test-Path -LiteralPath $python)) {
     exit 1
 }
 
-& $python -c "import PySide6" 2>$null
+$src = Join-Path $guiRoot "src"
+$repoRoot = (Resolve-Path (Join-Path $guiRoot "..")).Path
+$pathParts = @($src, $repoRoot)
+if ($env:PYTHONPATH) { $pathParts += $env:PYTHONPATH }
+$env:PYTHONPATH = $pathParts -join ";"
+
+& $python -c "from PySide6 import QtCore, QtWidgets; print('PySide6/Qt', QtCore.qVersion())" 2>$null
 if ($LASTEXITCODE -ne 0) {
     Write-Error "PySide6 is not installed in the shared .venv. This launcher will not install or modify dependencies."
     exit 1
-}
-
-$src = Join-Path $guiRoot "src"
-if ($env:PYTHONPATH) {
-    $env:PYTHONPATH = "$src;$env:PYTHONPATH"
-} else {
-    $env:PYTHONPATH = $src
 }
 
 & $python -m fireredasr_gui @args

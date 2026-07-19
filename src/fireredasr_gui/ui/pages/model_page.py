@@ -113,6 +113,7 @@ class ModelPage(QWidget):
         self.thread_pool = QThreadPool.globalInstance()
         self.cancel_event = Event()
         self._active_worker: OperationWorker | None = None
+        self._task_busy = False
         self.pipeline_combos: dict[ModelType | str, QComboBox] = {}
         self._build_ui()
         self.refresh_models()
@@ -121,7 +122,7 @@ class ModelPage(QWidget):
         root = QVBoxLayout(self)
         title = QLabel("模型")
         title.setObjectName("pageTitle")
-        description = QLabel("登记本地 FireRedASR2S 兼容模型，手动加载后由当前后端持续复用。当前为演示后端，不读取权重。")
+        description = QLabel("登记本地 FireRedASR2S 兼容模型；真实模型会加载权重并持续复用，也可使用无权重演示体验界面。")
         description.setObjectName("pageDescription")
         description.setWordWrap(True)
         root.addWidget(title)
@@ -133,12 +134,12 @@ class ModelPage(QWidget):
         add.clicked.connect(self._add_model)
         revalidate = QPushButton("重新校验")
         revalidate.clicked.connect(self._revalidate_selected)
-        remove = QPushButton("移除记录")
-        remove.setObjectName("danger")
-        remove.clicked.connect(self._remove_selected)
+        self.remove_button = QPushButton("移除记录")
+        self.remove_button.setObjectName("danger")
+        self.remove_button.clicked.connect(self._remove_selected)
         toolbar.addWidget(add)
         toolbar.addWidget(revalidate)
-        toolbar.addWidget(remove)
+        toolbar.addWidget(self.remove_button)
         toolbar.addStretch(1)
         root.addLayout(toolbar)
 
@@ -172,13 +173,13 @@ class ModelPage(QWidget):
         self.cancel_button = QPushButton("取消加载")
         self.cancel_button.setEnabled(False)
         self.cancel_button.clicked.connect(self.cancel_event.set)
-        unload = QPushButton("卸载当前模型")
-        unload.clicked.connect(self._unload_pipeline)
+        self.unload_button = QPushButton("卸载当前模型")
+        self.unload_button.clicked.connect(self._unload_pipeline)
         self.pipeline_state = QLabel(f"后端：{self.backend.backend_name} · 未加载")
         controls.addWidget(self.load_button)
         controls.addWidget(self.demo_button)
         controls.addWidget(self.cancel_button)
-        controls.addWidget(unload)
+        controls.addWidget(self.unload_button)
         controls.addWidget(self.pipeline_state, 1)
         form.addRow(controls)
         self.load_progress = QProgressBar()
@@ -340,6 +341,7 @@ class ModelPage(QWidget):
         self.cancel_event = Event()
         self.load_button.setEnabled(False)
         self.demo_button.setEnabled(False)
+        self.unload_button.setEnabled(False)
         self.cancel_button.setEnabled(True)
         self.load_progress.setValue(0)
 
@@ -364,14 +366,25 @@ class ModelPage(QWidget):
         self.pipeline_changed.emit(selection.display_name)
 
     def _on_load_finished(self) -> None:
-        self.load_button.setEnabled(True)
-        self.demo_button.setEnabled(True)
+        self.load_button.setEnabled(not self._task_busy)
+        self.demo_button.setEnabled(not self._task_busy)
+        self.unload_button.setEnabled(not self._task_busy)
         self.cancel_button.setEnabled(False)
         self._active_worker = None
 
     def _unload_pipeline(self) -> None:
+        if self._task_busy:
+            return
         self.backend.unload_pipeline()
         self.load_progress.setValue(0)
         self.load_progress.setFormat("未加载")
         self.pipeline_state.setText(f"后端：{self.backend.backend_name} · 未加载")
         self.pipeline_changed.emit("未加载")
+
+    def set_task_busy(self, busy: bool) -> None:
+        self._task_busy = busy
+        loading = self._active_worker is not None
+        self.load_button.setEnabled(not busy and not loading)
+        self.demo_button.setEnabled(not busy and not loading)
+        self.unload_button.setEnabled(not busy and not loading)
+        self.remove_button.setEnabled(not busy)

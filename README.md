@@ -1,17 +1,17 @@
 # FireRedASR2S GUI
 
-FireRedASR2S GUI 是位于上游仓库内部、但采用独立 Git 历史管理的 Windows 桌面子项目。当前版本专注图形界面、配置、模型目录管理、任务队列、历史记录和导出流程，不读取或下载模型权重。
+FireRedASR2S GUI 是位于上游仓库内部、但采用独立 Git 历史管理的 Windows 桌面子项目。当前版本已连接本地 FireRedASR2S Python API，同时保留不读取权重的演示后端。
 
 ## 当前状态
 
 - GUI 框架：PySide6 / Qt Widgets。
-- 当前后端：明确标记的演示后端，不导入 Torch 或 FireRedASR2S。
+- 当前后端：真实 FireRedASR2S 与无权重演示双后端；真实后端直到点击加载时才导入 Torch 并读取模型。
 - 模型来源：可以登记和校验本地 AED、LLM、VAD、LID、Punc 目录；下载入口仅展示官方目录，按钮保持禁用。
 - 任务能力：拖拽或批量添加常见音视频、顺序队列、进度、取消、结果编辑、历史与导出。
 - 参数能力：覆盖官方 `fireredasr2s_cli.py` 的系统参数，并补充 `speech2text.py` 的 LLM 参数。
 - 数据位置：默认使用 `%LOCALAPPDATA%\FireRedASR2S-GUI`，可通过 `FIREREDASR_GUI_DATA_DIR` 覆盖。
 
-演示后端会输出占位文本，不能用来评价识别效果。没有任何权重时，可以在模型页点击“启动无权重演示”体验完整队列。真实 FireRedASR 后端将在共享环境和模型准备完成后，通过 `InferenceBackend` 协议接入。
+演示后端会输出占位文本，不能用来评价识别效果。没有任何权重时，可以在模型页点击“启动无权重演示”体验完整队列。选择并加载有效本地目录时，路由器会切换到真实 FireRedASR2S 后端。
 
 ## 目录结构
 
@@ -35,13 +35,13 @@ GUI/
 F:\project\fireredasr\.venv\Scripts\python.exe
 ```
 
-本项目的启动脚本不会运行 pip，也不会修改 FireRedASR2S 的依赖。环境准备进程安装 PySide6 后，从 `GUI` 目录启动：
+本项目的启动脚本不会运行 pip。PySide6 Essentials 与 Torch、FireRedASR2S 共用父目录 `.venv`；启动脚本会将父仓库与 GUI 源码加入模块路径：
 
 ```powershell
 .\run_gui.ps1
 ```
 
-如果 PySide6 尚未安装，脚本只给出错误并退出。当前共享环境为 Python 3.10，GUI 的最低版本也设为 Python 3.10。
+如果 PySide6 尚未安装，脚本只给出错误并退出。当前验证环境为 Python 3.10、PyTorch 2.1.0+cu118、CUDA 可用、PySide6/Qt 6.11.1。
 
 ## 页面说明
 
@@ -53,11 +53,20 @@ F:\project\fireredasr\.venv\Scripts\python.exe
 - LLM：AED 公共文件之外，检查 `asr_encoder.pth.tar` 和 `Qwen2-7B-Instruct` 的配置、分词器、权重
 - VAD/LID/Punc：按各自官方加载入口检查必要文件
 
-设置中启用 VAD、LID 或 Punc 后，加载流水线时必须选择对应模型。演示加载完成后，所选流水线会驻留在后端对象中，后续任务持续复用，直到手动卸载、切换或退出。
+设置中启用 VAD、LID 或 Punc 后，加载流水线时必须选择对应模型。加载完成后，所选流水线会驻留在后端对象中，后续任务持续复用，直到手动卸载、切换或退出。切换真实模型时会先释放旧权重，避免同时占用两份显存。
+
+当前仓库已具备完整真实测试组合：
+
+- ASR：`pretrained_models/FireRedASR2-AED`
+- VAD：`pretrained_models/FireRedVAD/VAD`
+- LID：`pretrained_models/FireRedLID`
+- Punc：`pretrained_models/FireRedPunc`
+
+在 8 GB 显存设备上，建议 AED 使用半精度并让 LID/Punc 使用 CPU，避免辅助模型与 AED 同时占满显存。
 
 ### 转写任务
 
-支持文件对话框、文件夹递归扫描和拖拽。受支持的界面扩展名包括 WAV、MP3、FLAC、M4A、AAC、OGG、WMA、MP4、MKV、MOV、AVI 和 WebM。真实后端接入前不会进行 ffmpeg 转码。
+支持文件对话框、文件夹递归扫描和拖拽。受支持的扩展名包括 WAV、MP3、FLAC、M4A、AAC、OGG、WMA、MP4、MKV、MOV、AVI 和 WebM。真实后端调用系统 ffmpeg，将输入转换到临时的 16kHz、16-bit、单声道 PCM WAV；临时文件在单项任务结束后清理。
 
 任务按表格顺序串行执行，避免未来多个模型任务同时争用显存。结果可以编辑并导出 TXT、SRT、JSON、JSONL 和 TextGrid；实际启用格式由设置页决定。
 
@@ -71,17 +80,22 @@ F:\project\fireredasr\.venv\Scripts\python.exe
 
 ## 测试
 
-领域和服务测试只使用 Python 标准库，因此在 PySide6 和 Torch 尚未准备好时也能运行：
+默认测试包含领域、持久化、真实后端参数映射和离屏 Qt 主窗口/队列测试：
 
 ```powershell
 .\run_tests.ps1
 ```
 
-测试覆盖参数默认值与范围、任务状态机、模型目录校验、SQLite 中断恢复、设置持久化，以及五种结果导出格式。Qt 界面冒烟测试需要先由共享环境安装 PySide6。
+测试覆盖参数默认值与范围、任务状态机、模型目录校验、SQLite 中断恢复、设置持久化、五种导出格式、后端路由和 Qt 界面。实际加载 4.7 GB AED 权重的集成测试默认跳过，需要显式执行：
+
+```powershell
+$env:FIREREDASR_RUN_INTEGRATION = "1"
+.\run_tests.ps1
+```
 
 ## 真实后端接入约定
 
-真实实现应新增 `InferenceBackend` 实现，保持以下行为：
+真实实现位于 `FireRedBackend`，遵守以下行为：
 
 1. `load_pipeline` 在后台线程中延迟导入 FireRedASR2S，并让模型常驻内存。
 2. `transcribe` 将 `AppConfig` 映射为官方各 Config，统一 AED/LLM 的可空时间戳和置信度。

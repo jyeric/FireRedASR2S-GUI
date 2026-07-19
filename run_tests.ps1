@@ -7,7 +7,12 @@ if (-not (Test-Path -LiteralPath $python)) {
     exit 1
 }
 
-$env:PYTHONPATH = Join-Path $guiRoot "src"
+$src = Join-Path $guiRoot "src"
+$repoRoot = (Resolve-Path (Join-Path $guiRoot "..")).Path
+$pathParts = @($src, $repoRoot)
+$env:PYTHONPATH = $pathParts -join ";"
+$env:QT_QPA_PLATFORM = "offscreen"
+if (Test-Path -LiteralPath "C:\Windows\Fonts") { $env:QT_QPA_FONTDIR = "C:\Windows\Fonts" }
 & $python -m compileall -q (Join-Path $guiRoot "src") (Join-Path $guiRoot "tests")
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $python -m unittest discover -s (Join-Path $guiRoot "tests") -v

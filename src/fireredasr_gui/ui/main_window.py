@@ -27,7 +27,7 @@ class MainWindow(QMainWindow):
     def __init__(self, context: "AppContext"):
         super().__init__()
         self.context = context
-        self.setWindowTitle("FireRedASR2S GUI · 演示模式")
+        self.setWindowTitle("FireRedASR2S GUI")
         self.resize(1280, 850)
         self.setMinimumSize(1000, 700)
         self._build_ui()
@@ -61,7 +61,7 @@ class MainWindow(QMainWindow):
             if index == 0:
                 button.setChecked(True)
         sidebar_layout.addStretch(1)
-        mode = QLabel("演示模式\n不读取或下载模型权重")
+        mode = QLabel("双后端\nFireRedASR2S / 无权重演示")
         mode.setStyleSheet("color:#94a3b8; padding:10px; line-height:1.5;")
         mode.setWordWrap(True)
         sidebar_layout.addWidget(mode)
@@ -98,6 +98,7 @@ class MainWindow(QMainWindow):
 
     def _connect_pages(self) -> None:
         self.model_page.pipeline_changed.connect(self.transcription_page.set_pipeline_name)
+        self.transcription_page.processing_changed.connect(self.model_page.set_task_busy)
         self.transcription_page.history_changed.connect(self.history_page.refresh)
         self.history_page.requeue_requested.connect(self._requeue_from_history)
         self.settings_page.saved.connect(lambda _: self.statusBar().showMessage("设置已保存", 3000))

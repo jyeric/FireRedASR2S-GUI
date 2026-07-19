@@ -46,6 +46,7 @@ STATUS_LABELS = {
 
 class TranscriptionPage(QWidget):
     history_changed = Signal()
+    processing_changed = Signal(bool)
 
     def __init__(
         self,
@@ -281,6 +282,7 @@ class TranscriptionPage(QWidget):
             QMessageBox.warning(self, "尚未加载模型", "请先在模型页加载一个有效的流水线。")
             return
         self.start_button.setEnabled(False)
+        self.processing_changed.emit(True)
         self._start_next()
 
     def _start_next(self) -> None:
@@ -295,6 +297,7 @@ class TranscriptionPage(QWidget):
             self._current_task_id = None
             self._active_worker = None
             self.start_button.setEnabled(True)
+            self.processing_changed.emit(False)
             self._update_queue_summary()
             self.history_changed.emit()
             return

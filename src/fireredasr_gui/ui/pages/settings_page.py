@@ -145,6 +145,8 @@ class SettingsPage(QWidget):
                 control.addItem(label, value)
             if spec.key == "asr_type":
                 control.currentIndexChanged.connect(self._update_applicability)
+            elif spec.key == "compute_device":
+                control.currentIndexChanged.connect(self._apply_compute_device)
             return control
         if spec.kind == "path":
             return PathEditor()
@@ -186,14 +188,30 @@ class SettingsPage(QWidget):
         for key, control in self.controls.items():
             self._set_control_value(control, getattr(config, key))
         self._update_applicability()
+        self._apply_compute_device()
 
     def _read_config(self) -> AppConfig:
         payload = self.config.to_dict()
         for key, control in self.controls.items():
             payload[key] = self._control_value(control)
-        config = AppConfig.from_dict(payload)
-        config.sync_device_flags()
-        return config
+        return AppConfig.from_dict(payload)
+
+    def _apply_compute_device(self) -> None:
+        device_control = self.controls.get("compute_device")
+        if not isinstance(device_control, QComboBox):
+            return
+        device = device_control.currentData()
+        gpu_keys = ("asr_use_gpu", "vad_use_gpu", "lid_use_gpu", "punc_use_gpu")
+        if device in {"cpu", "cuda"}:
+            enabled = device == "cuda"
+            for key in gpu_keys:
+                control = self.controls.get(key)
+                if isinstance(control, QCheckBox):
+                    control.setChecked(enabled)
+        if device == "cpu":
+            half = self.controls.get("asr_use_half")
+            if isinstance(half, QCheckBox):
+                half.setChecked(False)
 
     def _update_applicability(self) -> None:
         asr_control = self.controls.get("asr_type")

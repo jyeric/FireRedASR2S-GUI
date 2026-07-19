@@ -1,0 +1,264 @@
+from __future__ import annotations
+
+import gc
+from pathlib import Path
+from threading import Event, RLock
+from typing import Any, Callable
+
+from fireredasr_gui.domain.config import AppConfig
+from fireredasr_gui.domain.tasks import TaskRecord, TaskResult
+from fireredasr_gui.services.backend import BackendError, PipelineSelection, ProgressCallback
+from fireredasr_gui.services.audio_preprocessor import AudioPreprocessor
+
+
+SystemFactory = Callable[[Any], Any]
+
+
+class FireRedBackend:
+    """Real FireRedASR2S backend with imports deferred until model loading."""
+
+    def __init__(self, system_factory: SystemFactory | None = None, audio_preprocessor=None):
+        self._system_factory = system_factory
+        self._audio_preprocessor = audio_preprocessor or AudioPreprocessor()
+        self._system: Any | None = None
+        self._selection: PipelineSelection | None = None
+        self._operation_lock = RLock()
+
+    @property
+    def backend_name(self) -> str:
+        return "FireRedASR2S"
+
+    @property
+    def loaded_pipeline(self) -> PipelineSelection | None:
+        return self._selection
+
+    @staticmethod
+    def environment_info() -> dict[str, Any]:
+        try:
+            import torch
+            import fireredasr2s
+        except ImportError as exc:
+            return {"available": False, "error": str(exc)}
+        return {
+            "available": True,
+            "torch_version": torch.__version__,
+            "fireredasr2s_version": getattr(fireredasr2s, "__version__", "unknown"),
+            "cuda_available": torch.cuda.is_available(),
+            "cuda_version": torch.version.cuda,
+            "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+        }
+
+    @staticmethod
+    def _check_cancel(cancel_event: Event) -> None:
+        if cancel_event.is_set():
+            raise BackendError("操作已取消")
+
+    @staticmethod
+    def _use_gpu(requested: bool, compute_device: str, cuda_available: bool) -> bool:
+        if compute_device == "cpu":
+            return False
+        return requested and cuda_available
+
+    @classmethod
+    def build_system_config(cls, selection: PipelineSelection, config: AppConfig):
+        """Map the GUI schema to the official FireRedASR2S config objects."""
+
+        try:
+            import torch
+            from fireredasr2s import FireRedAsr2SystemConfig
+            from fireredasr2s.fireredasr2 import FireRedAsr2Config
+            from fireredasr2s.fireredlid import FireRedLidConfig
+            from fireredasr2s.fireredpunc import FireRedPuncConfig
+            from fireredasr2s.fireredvad import FireRedVadConfig
+        except ImportError as exc:
+            raise BackendError(f"FireRedASR2S 环境不可用：{exc}") from exc
+
+        cuda_available = torch.cuda.is_available()
+        if config.compute_device == "cuda" and not cuda_available:
+            raise BackendError("设置要求 CUDA，但当前 PyTorch 未检测到可用的 NVIDIA GPU。")
+
+        asr_gpu = cls._use_gpu(config.asr_use_gpu, config.compute_device, cuda_available)
+        vad_gpu = cls._use_gpu(config.vad_use_gpu, config.compute_device, cuda_available)
+        lid_gpu = cls._use_gpu(config.lid_use_gpu, config.compute_device, cuda_available)
+        punc_gpu = cls._use_gpu(config.punc_use_gpu, config.compute_device, cuda_available)
+
+        asr_config = FireRedAsr2Config(
+            use_gpu=asr_gpu,
+            use_half=config.asr_use_half and asr_gpu,
+            beam_size=config.beam_size,
+            nbest=config.nbest,
+            decode_max_len=config.decode_max_len,
+            softmax_smoothing=config.softmax_smoothing,
+            aed_length_penalty=config.aed_length_penalty,
+            eos_penalty=config.eos_penalty,
+            # The released LLM decoder does not emit word timestamps.
+            return_timestamp=config.return_timestamp and selection.asr.model_type.value == "aed",
+            decode_min_len=config.decode_min_len,
+            repetition_penalty=config.repetition_penalty,
+            llm_length_penalty=config.llm_length_penalty,
+            temperature=config.temperature,
+            elm_dir=config.elm_dir,
+            elm_weight=config.elm_weight,
+        )
+        vad_config = FireRedVadConfig(
+            use_gpu=vad_gpu,
+            smooth_window_size=config.smooth_window_size,
+            speech_threshold=config.speech_threshold,
+            min_speech_frame=config.min_speech_frame,
+            max_speech_frame=config.max_speech_frame,
+            min_silence_frame=config.min_silence_frame,
+            merge_silence_frame=config.merge_silence_frame,
+            extend_speech_frame=config.extend_speech_frame,
+            chunk_max_frame=config.vad_chunk_max_frame,
+        )
+        lid_config = FireRedLidConfig(use_gpu=lid_gpu, use_half=False)
+        punc_config = FireRedPuncConfig(
+            use_gpu=punc_gpu,
+            sentence_max_length=config.punc_sentence_max_length,
+        )
+        return FireRedAsr2SystemConfig(
+            vad_model_dir=selection.vad.path if selection.vad else config.vad_model_dir,
+            lid_model_dir=selection.lid.path if selection.lid else config.lid_model_dir,
+            asr_type=selection.asr.model_type.value,
+            asr_model_dir=selection.asr.path,
+            punc_model_dir=selection.punc.path if selection.punc else config.punc_model_dir,
+            vad_config=vad_config,
+            lid_config=lid_config,
+            asr_config=asr_config,
+            punc_config=punc_config,
+            asr_batch_size=config.asr_batch_size,
+            punc_batch_size=config.punc_batch_size,
+            enable_vad=config.enable_vad,
+            enable_lid=config.enable_lid,
+            enable_punc=config.enable_punc,
+        )
+
+    def load_pipeline(
+        self,
+        selection: PipelineSelection,
+        config: AppConfig,
+        progress: ProgressCallback,
+        cancel_event: Event,
+    ) -> None:
+        with self._operation_lock:
+            self._check_cancel(cancel_event)
+            progress(5, "检查 FireRedASR2S 环境")
+            info = self.environment_info()
+            if not info.get("available"):
+                raise BackendError(str(info.get("error", "FireRedASR2S 环境不可用")))
+            self._check_cancel(cancel_event)
+            progress(15, "映射官方推理参数")
+            system_config = self.build_system_config(selection, config)
+            self._check_cancel(cancel_event)
+
+            # Release the previous model before constructing another one so a
+            # model switch never requires both full checkpoints in VRAM.
+            self._release_system()
+            progress(25, "加载模型权重（首次加载可能需要几十秒）")
+            try:
+                if self._system_factory is not None:
+                    system = self._system_factory(system_config)
+                else:
+                    from fireredasr2s import FireRedAsr2System
+                    system = FireRedAsr2System(system_config)
+                self._apply_system_compatibility(system, selection)
+            except Exception as exc:
+                self._release_system()
+                raise BackendError(f"模型加载失败：{exc}") from exc
+            self._system = system
+            self._selection = selection
+            if cancel_event.is_set():
+                self._release_system()
+                raise BackendError("操作已取消")
+            progress(100, "真实 FireRedASR2S 流水线已就绪")
+
+    @staticmethod
+    def _apply_system_compatibility(system: Any, selection: PipelineSelection) -> None:
+        """Normalize released LLM output for the all-in-one system formatter.
+
+        FireRedASR2-LLM intentionally emits neither word timestamps nor ASR
+        confidence, while FireRedAsr2System currently indexes ``confidence``.
+        The adapter supplies a nullable value without modifying upstream code.
+        """
+
+        if selection.asr.model_type.value != "llm" or not hasattr(system, "asr"):
+            return
+        original = system.asr.transcribe
+
+        def transcribe_with_nullable_confidence(*args, **kwargs):
+            results = original(*args, **kwargs)
+            for result in results:
+                result.setdefault("confidence", None)
+            return results
+
+        system.asr.transcribe = transcribe_with_nullable_confidence
+
+    def transcribe(
+        self,
+        task: TaskRecord,
+        config: AppConfig,
+        progress: ProgressCallback,
+        cancel_event: Event,
+    ) -> TaskResult:
+        del config  # The loaded system already owns an immutable config snapshot.
+        with self._operation_lock:
+            if self._system is None or self._selection is None:
+                raise BackendError("请先加载真实 FireRedASR2S 流水线。")
+            source = Path(task.source_path)
+            if not source.is_file():
+                raise BackendError(f"源文件不存在：{source}")
+            self._check_cancel(cancel_event)
+            progress(5, "转换为 16kHz 单声道 WAV")
+            try:
+                with self._audio_preprocessor.prepare(source, cancel_event) as prepared:
+                    self._check_cancel(cancel_event)
+                    progress(15, "开始 FireRedASR2S 推理")
+                    raw = self._system.process(str(prepared), task.id)
+            except Exception as exc:
+                if isinstance(exc, BackendError):
+                    raise
+                raise BackendError(f"转写失败：{exc}") from exc
+            self._check_cancel(cancel_event)
+            progress(95, "整理识别结果")
+            result = self.normalize_result(raw)
+            progress(100, "转写完成")
+            return result
+
+    @staticmethod
+    def normalize_result(raw: dict[str, Any]) -> TaskResult:
+        sentences = list(raw.get("sentences") or [])
+        words = list(raw.get("words") or [])
+        confidence_values = [
+            sentence.get("asr_confidence")
+            for sentence in sentences
+            if sentence.get("asr_confidence") is not None
+        ]
+        languages = [sentence.get("lang") for sentence in sentences if sentence.get("lang")]
+        vad_segments = [list(segment) for segment in (raw.get("vad_segments_ms") or [])]
+        return TaskResult(
+            text=str(raw.get("text") or ""),
+            sentences=sentences,
+            words=words,
+            vad_segments_ms=vad_segments,
+            duration_s=float(raw.get("dur_s") or 0.0),
+            language=languages[0] if languages else None,
+            confidence=(sum(confidence_values) / len(confidence_values)) if confidence_values else None,
+        )
+
+    def unload_pipeline(self) -> None:
+        with self._operation_lock:
+            self._release_system()
+
+    def _release_system(self) -> None:
+        self._system = None
+        self._selection = None
+        gc.collect()
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except ImportError:
+            pass
+
+    def shutdown(self) -> None:
+        self.unload_pipeline()
