@@ -83,6 +83,8 @@ class FireRedBackendIntegrationTests(unittest.TestCase):
         )
         backend = ProcessFireRedBackend()
         progress = []
+        transcribe_progress = []
+        partials = []
         try:
             backend.load_pipeline(selection, config, lambda value, _: progress.append(value), Event())
             self.assertIsNotNone(backend.worker_pid)
@@ -90,7 +92,13 @@ class FireRedBackendIntegrationTests(unittest.TestCase):
             self.assertGreater(backend.runtime_info.get("cuda_allocated_mb", 0), 0)
             self.assertEqual(backend.runtime_info["devices"]["LID"], "CPU")
             self.assertEqual(backend.runtime_info["devices"]["Punc"], "CPU")
-            result = backend.transcribe(TaskRecord(str(audio)), config, lambda value, _: progress.append(value), Event())
+            result = backend.transcribe(
+                TaskRecord(str(audio)),
+                config,
+                lambda value, _: transcribe_progress.append(value),
+                Event(),
+                partials.append,
+            )
             backend.unload_pipeline()
             self.assertFalse(backend.is_worker_alive)
             self.assertIsNone(backend.worker_pid)
@@ -103,6 +111,9 @@ class FireRedBackendIntegrationTests(unittest.TestCase):
         self.assertEqual(result.language, "zh mandarin")
         self.assertIsNotNone(result.confidence)
         self.assertIn(100, progress)
+        self.assertTrue(partials)
+        self.assertIn("你好世界", partials[-1].text)
+        self.assertTrue(any(20 < value < 95 for value in transcribe_progress), transcribe_progress)
 
 
 if __name__ == "__main__":

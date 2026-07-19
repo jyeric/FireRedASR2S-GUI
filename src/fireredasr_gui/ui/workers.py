@@ -8,6 +8,7 @@ from PySide6.QtCore import QObject, QRunnable, Signal, Slot
 
 class WorkerSignals(QObject):
     progress = Signal(int, str)
+    partial = Signal(object)
     result = Signal(object)
     error = Signal(str)
     finished = Signal()

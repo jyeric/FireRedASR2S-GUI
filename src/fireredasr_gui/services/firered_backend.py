@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import gc
+import re
+import wave
 from pathlib import Path
 from threading import Event, RLock
 from typing import Any, Callable
 
 from fireredasr_gui.domain.config import AppConfig
 from fireredasr_gui.domain.tasks import TaskRecord, TaskResult
-from fireredasr_gui.services.backend import BackendError, PipelineSelection, ProgressCallback
+from fireredasr_gui.services.backend import BackendError, PartialCallback, PipelineSelection, ProgressCallback
 from fireredasr_gui.services.audio_preprocessor import AudioPreprocessor
 
 
@@ -254,6 +256,7 @@ class FireRedBackend:
         config: AppConfig,
         progress: ProgressCallback,
         cancel_event: Event,
+        partial: PartialCallback | None = None,
     ) -> TaskResult:
         del config  # The loaded system already owns an immutable config snapshot.
         with self._operation_lock:
@@ -268,7 +271,37 @@ class FireRedBackend:
                 with self._audio_preprocessor.prepare(source, cancel_event) as prepared:
                     self._check_cancel(cancel_event)
                     progress(15, "开始 FireRedASR2S 推理")
-                    raw = self._system.process(str(prepared), task.id)
+                    duration_s = self._wav_duration(prepared)
+                    if not hasattr(self._system, "asr"):
+                        raw = self._system.process(str(prepared), task.id)
+                        progress(88, "ASR 后端已输出结果")
+                        if partial is not None:
+                            partial(self.normalize_result(raw))
+                        original_transcribe = None
+                    else:
+                        original_transcribe = self._system.asr.transcribe
+                    asr_results: list[dict[str, Any]] = []
+
+                    def transcribe_with_updates(batch_uttid, batch_wav):
+                        self._check_cancel(cancel_event)
+                        results = original_transcribe(batch_uttid, batch_wav)
+                        asr_results.extend(results)
+                        update = self._partial_from_asr_results(asr_results, duration_s)
+                        if partial is not None:
+                            partial(update)
+                        furthest_ms = max((item[1] for item in update.vad_segments_ms), default=0)
+                        ratio = min(furthest_ms / max(duration_s * 1000, 1), 1.0)
+                        percent = min(88, 20 + round(68 * ratio))
+                        latest = next((item.get("text", "") for item in reversed(results) if item.get("text")), "")
+                        progress(percent, f"已输出 {len(update.sentences)} 个语音段" + (f"：{latest}" if latest else ""))
+                        return results
+
+                    if original_transcribe is not None:
+                        self._system.asr.transcribe = transcribe_with_updates
+                        try:
+                            raw = self._system.process(str(prepared), task.id)
+                        finally:
+                            self._system.asr.transcribe = original_transcribe
             except Exception as exc:
                 if isinstance(exc, BackendError):
                     raise
@@ -278,6 +311,59 @@ class FireRedBackend:
             result = self.normalize_result(raw)
             progress(100, "转写完成")
             return result
+
+    @staticmethod
+    def _wav_duration(path: Path) -> float:
+        try:
+            with wave.open(str(path), "rb") as audio:
+                return audio.getnframes() / max(audio.getframerate(), 1)
+        except (OSError, EOFError, wave.Error):
+            return 0.0
+
+    @staticmethod
+    def _partial_from_asr_results(results: list[dict[str, Any]], duration_s: float) -> TaskResult:
+        sentences: list[dict[str, Any]] = []
+        words: list[dict[str, Any]] = []
+        vad_segments: list[list[int]] = []
+        texts: list[str] = []
+        confidences: list[float] = []
+        for result in results:
+            text = str(result.get("text") or "").strip()
+            if not text or re.search(r"(<blank>)|(<sil>)", text):
+                continue
+            match = re.search(r"_s(\d+)_e(\d+)$", str(result.get("uttid") or ""))
+            if match:
+                start_ms, end_ms = int(match.group(1)), int(match.group(2))
+            else:
+                start_ms, end_ms = 0, int(duration_s * 1000)
+            confidence = result.get("confidence")
+            sentence = {
+                "start_ms": start_ms,
+                "end_ms": end_ms,
+                "text": text,
+                "asr_confidence": confidence,
+                "lang": None,
+                "lang_confidence": None,
+            }
+            sentences.append(sentence)
+            vad_segments.append([start_ms, end_ms])
+            texts.append(text)
+            if confidence is not None:
+                confidences.append(float(confidence))
+            for token, start_s, end_s in result.get("timestamp") or []:
+                words.append({
+                    "start_ms": start_ms + int(float(start_s) * 1000),
+                    "end_ms": start_ms + int(float(end_s) * 1000),
+                    "text": str(token),
+                })
+        return TaskResult(
+            text="".join(texts),
+            sentences=sentences,
+            words=words,
+            vad_segments_ms=vad_segments,
+            duration_s=duration_s,
+            confidence=(sum(confidences) / len(confidences)) if confidences else None,
+        )
 
     @staticmethod
     def normalize_result(raw: dict[str, Any]) -> TaskResult:

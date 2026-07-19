@@ -12,12 +12,19 @@ class OfficialModel:
     display_name: str
     modelscope_id: str
     huggingface_id: str
+    inference_subdir: str = ""
 
 
 OFFICIAL_MODEL_CATALOG: tuple[OfficialModel, ...] = (
     OfficialModel(ModelType.AED, "FireRedASR2-AED", "xukaituo/FireRedASR2-AED", "FireRedTeam/FireRedASR2-AED"),
     OfficialModel(ModelType.LLM, "FireRedASR2-LLM", "xukaituo/FireRedASR2-LLM", "FireRedTeam/FireRedASR2-LLM"),
-    OfficialModel(ModelType.VAD, "FireRedVAD", "xukaituo/FireRedVAD", "FireRedTeam/FireRedVAD"),
+    OfficialModel(
+        ModelType.VAD,
+        "FireRedVAD",
+        "xukaituo/FireRedVAD",
+        "FireRedTeam/FireRedVAD",
+        inference_subdir="VAD",
+    ),
     OfficialModel(ModelType.LID, "FireRedLID", "xukaituo/FireRedLID", "FireRedTeam/FireRedLID"),
     OfficialModel(ModelType.PUNC, "FireRedPunc", "xukaituo/FireRedPunc", "FireRedTeam/FireRedPunc"),
 )

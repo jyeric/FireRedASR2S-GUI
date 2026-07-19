@@ -35,8 +35,13 @@ class ProcessBackendTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / "process.wav"
             source.touch()
-            result = self.backend.transcribe(TaskRecord(str(source)), self.config, lambda *_: None, Event())
+            partials = []
+            result = self.backend.transcribe(
+                TaskRecord(str(source)), self.config, lambda *_: None, Event(), partials.append
+            )
         self.assertIn("process", result.text)
+        self.assertTrue(partials)
+        self.assertIn("部分演示结果", partials[0].text)
         self.assertIn(100, progress)
 
         self.backend.unload_pipeline()

@@ -6,7 +6,7 @@ from threading import Event, Lock
 
 from fireredasr_gui.domain.config import AppConfig
 from fireredasr_gui.domain.tasks import TaskRecord, TaskResult
-from fireredasr_gui.services.backend import BackendError, PipelineSelection, ProgressCallback
+from fireredasr_gui.services.backend import BackendError, PartialCallback, PipelineSelection, ProgressCallback
 
 
 class MockBackend:
@@ -56,13 +56,26 @@ class MockBackend:
         config: AppConfig,
         progress: ProgressCallback,
         cancel_event: Event,
+        partial: PartialCallback | None = None,
     ) -> TaskResult:
         if self._selection is None:
             raise BackendError("请先在模型页加载 ASR 模型。")
+        emitted_partial = False
         for value in range(5, 101, 5):
             self._check_cancel(cancel_event)
             time.sleep(self._delay)
             progress(value, "演示转写处理中")
+            if partial and value >= 50 and not emitted_partial:
+                partial(TaskResult(
+                    text=f"这是 {Path(task.source_path).stem} 的部分演示结果…",
+                    sentences=[{
+                        "start_ms": 0, "end_ms": 3500,
+                        "text": f"这是 {Path(task.source_path).stem} 的部分演示结果…",
+                        "asr_confidence": 0.9, "lang": None,
+                    }],
+                    duration_s=8.0,
+                ))
+                emitted_partial = True
 
         stem = Path(task.source_path).stem
         model_name = self._selection.asr.name

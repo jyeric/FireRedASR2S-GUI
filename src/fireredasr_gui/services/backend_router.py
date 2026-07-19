@@ -4,7 +4,7 @@ from threading import Event
 
 from fireredasr_gui.domain.config import AppConfig
 from fireredasr_gui.domain.tasks import TaskRecord, TaskResult
-from fireredasr_gui.services.backend import BackendError, InferenceBackend, PipelineSelection, ProgressCallback
+from fireredasr_gui.services.backend import BackendError, InferenceBackend, PartialCallback, PipelineSelection, ProgressCallback
 
 
 class BackendRouter:
@@ -50,10 +50,11 @@ class BackendRouter:
         config: AppConfig,
         progress: ProgressCallback,
         cancel_event: Event,
+        partial: PartialCallback | None = None,
     ) -> TaskResult:
         if self._active is None:
             raise BackendError("请先在模型页加载流水线。")
-        return self._active.transcribe(task, config, progress, cancel_event)
+        return self._active.transcribe(task, config, progress, cancel_event, partial)
 
     def unload_pipeline(self) -> None:
         if self._active:

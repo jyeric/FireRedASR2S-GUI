@@ -287,11 +287,13 @@ class TranscriptionPage(QWidget):
 
     def _start_next(self) -> None:
         next_task: TaskRecord | None = None
+        next_row = -1
         for row in range(self.task_table.rowCount()):
             task_id = self._row_task_id(row)
             task = self.tasks.get(task_id) if task_id else None
             if task and task.status == TaskStatus.QUEUED:
                 next_task = task
+                next_row = row
                 break
         if next_task is None:
             self._current_task_id = None
@@ -309,14 +311,26 @@ class TranscriptionPage(QWidget):
         task_config = AppConfig.from_dict(task.config_snapshot)
         self.database.save_task(task)
         self._current_task_id = task.id
+        if next_row >= 0:
+            self.task_table.selectRow(next_row)
         self.cancel_event = Event()
         self._update_task_row(task)
 
+        worker: OperationWorker | None = None
+
         def operation(progress):
-            return self.backend.transcribe(task, task_config, progress, self.cancel_event)
+            assert worker is not None
+            return self.backend.transcribe(
+                task,
+                task_config,
+                progress,
+                self.cancel_event,
+                lambda result: worker.signals.partial.emit(result),
+            )
 
         worker = OperationWorker(operation)
         worker.signals.progress.connect(lambda value, message, task_id=task.id: self._on_task_progress(task_id, value, message))
+        worker.signals.partial.connect(lambda result, task_id=task.id: self._on_task_partial(task_id, result))
         worker.signals.result.connect(lambda result, task_id=task.id: self._on_task_result(task_id, result))
         worker.signals.error.connect(lambda message, task_id=task.id: self._on_task_error(task_id, message))
         worker.signals.finished.connect(self._on_task_finished)
@@ -340,6 +354,14 @@ class TranscriptionPage(QWidget):
         task.transition(TaskStatus.COMPLETED)
         self.database.save_task(task)
         self._update_task_row(task)
+        if self._selected_task() and self._selected_task().id == task.id:
+            self._show_selected_result()
+
+    def _on_task_partial(self, task_id: str, result: TaskResult) -> None:
+        task = self.tasks.get(task_id)
+        if not task or task.status != TaskStatus.RUNNING:
+            return
+        task.result = result
         if self._selected_task() and self._selected_task().id == task.id:
             self._show_selected_result()
 
@@ -397,7 +419,7 @@ class TranscriptionPage(QWidget):
         self._updating_text = True
         self.result_edit.setPlainText(task.result.text if task and task.result else "")
         self._updating_text = False
-        self.export_button.setEnabled(bool(task and task.result))
+        self.export_button.setEnabled(bool(task and task.result and task.status == TaskStatus.COMPLETED))
         sentences = task.result.sentences if task and task.result else []
         self.sentence_table.setRowCount(len(sentences))
         for row, sentence in enumerate(sentences):

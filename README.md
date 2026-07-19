@@ -6,7 +6,7 @@ FireRedASR2S GUI 是位于上游仓库内部、但采用独立 Git 历史管理�
 
 - GUI 框架：PySide6 / Qt Widgets。
 - 当前后端：真实 FireRedASR2S 与无权重演示双后端；真实后端直到点击加载时才导入 Torch 并读取模型。
-- 模型来源：可以登记和校验本地 AED、LLM、VAD、LID、Punc 目录；下载入口仅展示官方目录，按钮保持禁用。
+- 模型来源：可以登记和校验本地 AED、LLM、VAD、LID、Punc 目录，也可从 ModelScope 或 Hugging Face 下载官方模型。
 - 任务能力：拖拽或批量添加常见音视频、顺序队列、进度、取消、结果编辑、历史与导出。
 - 参数能力：覆盖官方 `fireredasr2s_cli.py` 的系统参数，并补充 `speech2text.py` 的 LLM 参数。
 - 数据位置：默认使用 `%LOCALAPPDATA%\FireRedASR2S-GUI`，可通过 `FIREREDASR_GUI_DATA_DIR` 覆盖。
@@ -49,6 +49,8 @@ F:\project\fireredasr\.venv\Scripts\python.exe
 
 软件启动后默认显示模型页。本地模型记录保存在 GUI 的 SQLite 中。添加模型时仅检查官方加载代码所需的文件和目录，不调用 `torch.load`。
 
+官方模型区可选择 ModelScope（中国大陆推荐）或 Hugging Face，并可自定义保存目录。下载在后台进程中进行，界面会持续显示已接收文件数和容量；点击“取消下载”会结束下载进程并清理临时目录。只有目录结构校验通过后，临时目录才会原子改名并自动登记到模型列表，因此中断或损坏的下载不会被识别为可加载模型。该功能复用共享环境中的 `modelscope` / `huggingface_hub` Python API；所选来源缺少对应包时会显示明确提示，不会自动执行 pip。
+
 - AED：`cmvn.ark`、`model.pth.tar`、`dict.txt`、`train_bpe1000.model`
 - LLM：AED 公共文件之外，检查 `asr_encoder.pth.tar` 和 `Qwen2-7B-Instruct` 的配置、分词器、权重
 - VAD/LID/Punc：按各自官方加载入口检查必要文件
@@ -72,7 +74,7 @@ F:\project\fireredasr\.venv\Scripts\python.exe
 
 支持文件对话框、文件夹递归扫描和拖拽。受支持的扩展名包括 WAV、MP3、FLAC、M4A、AAC、OGG、WMA、MP4、MKV、MOV、AVI 和 WebM。真实后端调用系统 ffmpeg，将输入转换到临时的 16kHz、16-bit、单声道 PCM WAV；临时文件在单项任务结束后清理。
 
-任务按表格顺序串行执行，避免未来多个模型任务同时争用显存。结果可以编辑并导出 TXT、SRT、ASS、JSON、JSONL 和 TextGrid；实际启用格式由设置页决定。
+任务按表格顺序串行执行，避免多个模型任务同时争用显存。每当后端完成一个 ASR 句段批次，独立进程会立即通过 IPC 推送部分文本、句段和实际音频位置进度，前端实时刷新；LID、标点和最终格式会在任务完成时替换为完整结果。结果可以编辑并导出 TXT、SRT、ASS、JSON、JSONL 和 TextGrid；实际启用格式由设置页决定。
 
 ### 任务历史
 

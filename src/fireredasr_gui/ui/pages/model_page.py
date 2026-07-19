@@ -29,6 +29,7 @@ from fireredasr_gui.domain.models import ModelRecord, ModelSource, ModelType
 from fireredasr_gui.infrastructure.database import AppDatabase
 from fireredasr_gui.infrastructure.settings_store import SettingsStore
 from fireredasr_gui.services.backend import InferenceBackend, PipelineSelection
+from fireredasr_gui.services.model_download import DownloadedModel, OfficialModelDownloadService
 from fireredasr_gui.services.model_service import OFFICIAL_MODEL_CATALOG, ModelValidator
 from fireredasr_gui.ui.workers import OperationWorker
 
@@ -39,6 +40,12 @@ TYPE_LABELS = {
     ModelType.VAD: "VAD",
     ModelType.LID: "LID",
     ModelType.PUNC: "Punc",
+}
+
+SOURCE_LABELS = {
+    ModelSource.LOCAL: "本地目录",
+    ModelSource.MODELSCOPE: "ModelScope",
+    ModelSource.HUGGINGFACE: "Hugging Face",
 }
 
 
@@ -103,6 +110,7 @@ class ModelPage(QWidget):
         backend: InferenceBackend,
         config: AppConfig,
         settings_store: SettingsStore,
+        download_service: OfficialModelDownloadService | None = None,
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
@@ -110,9 +118,12 @@ class ModelPage(QWidget):
         self.backend = backend
         self.config = config
         self.settings_store = settings_store
+        self.download_service = download_service or OfficialModelDownloadService()
         self.thread_pool = QThreadPool.globalInstance()
         self.cancel_event = Event()
         self._active_worker: OperationWorker | None = None
+        self.download_cancel_event = Event()
+        self._download_worker: OperationWorker | None = None
         self._task_busy = False
         self.pipeline_combos: dict[ModelType | str, QComboBox] = {}
         self._build_ui()
@@ -210,22 +221,184 @@ class ModelPage(QWidget):
         form.addRow("加载进度", self.load_progress)
         root.addWidget(pipeline_group)
 
-        download_group = QGroupBox("官方模型下载（后端预留）")
+        download_group = QGroupBox("官方模型下载")
         download_layout = QVBoxLayout(download_group)
-        catalog = QTableWidget(len(OFFICIAL_MODEL_CATALOG), 4)
-        catalog.setHorizontalHeaderLabels(["模型", "类型", "ModelScope", "Hugging Face"])
-        catalog.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        catalog.setMaximumHeight(190)
+        self.catalog_table = QTableWidget(len(OFFICIAL_MODEL_CATALOG), 4)
+        self.catalog_table.setHorizontalHeaderLabels(["模型", "类型", "ModelScope", "Hugging Face"])
+        self.catalog_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.catalog_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.catalog_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.catalog_table.setMaximumHeight(190)
         for row, item in enumerate(OFFICIAL_MODEL_CATALOG):
             values = (item.display_name, TYPE_LABELS[item.model_type], item.modelscope_id, item.huggingface_id)
             for column, value in enumerate(values):
-                catalog.setItem(row, column, QTableWidgetItem(value))
-        catalog.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        download_layout.addWidget(catalog)
-        download_button = QPushButton("下载功能尚未接入（本轮不访问网络）")
-        download_button.setEnabled(False)
-        download_layout.addWidget(download_button)
+                self.catalog_table.setItem(row, column, QTableWidgetItem(value))
+        self.catalog_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        if OFFICIAL_MODEL_CATALOG:
+            self.catalog_table.selectRow(0)
+        download_layout.addWidget(self.catalog_table)
+
+        download_options = QFormLayout()
+        self.download_provider_combo = QComboBox()
+        self.download_provider_combo.addItem("ModelScope（中国大陆推荐）", ModelSource.MODELSCOPE.value)
+        self.download_provider_combo.addItem("Hugging Face", ModelSource.HUGGINGFACE.value)
+        download_options.addRow("下载来源", self.download_provider_combo)
+
+        destination_row = QWidget()
+        destination_layout = QHBoxLayout(destination_row)
+        destination_layout.setContentsMargins(0, 0, 0, 0)
+        self.download_target_edit = QLineEdit(str(self.settings_store.path.parent / "models"))
+        self.download_target_edit.setPlaceholderText("选择官方模型的保存目录")
+        self.download_browse_button = QPushButton("浏览…")
+        self.download_browse_button.clicked.connect(self._browse_download_target)
+        destination_layout.addWidget(self.download_target_edit, 1)
+        destination_layout.addWidget(self.download_browse_button)
+        download_options.addRow("保存到", destination_row)
+        download_layout.addLayout(download_options)
+
+        download_controls = QHBoxLayout()
+        self.download_button = QPushButton("下载所选官方模型")
+        self.download_button.setObjectName("primary")
+        self.download_button.clicked.connect(self._start_official_download)
+        self.download_cancel_button = QPushButton("取消下载")
+        self.download_cancel_button.setEnabled(False)
+        self.download_cancel_button.clicked.connect(self._cancel_official_download)
+        self.download_status = QLabel("下载使用临时目录；校验通过后才会安装并登记。")
+        self.download_status.setObjectName("subtle")
+        self.download_status.setWordWrap(True)
+        download_controls.addWidget(self.download_button)
+        download_controls.addWidget(self.download_cancel_button)
+        download_controls.addWidget(self.download_status, 1)
+        download_layout.addLayout(download_controls)
+
+        self.download_progress = QProgressBar()
+        self.download_progress.setRange(0, 100)
+        self.download_progress.setValue(0)
+        self.download_progress.setFormat("尚未开始")
+        download_layout.addWidget(self.download_progress)
         root.addWidget(download_group)
+
+    def _browse_download_target(self) -> None:
+        initial = Path(self.download_target_edit.text().strip() or Path.home()).expanduser()
+        while not initial.exists() and initial != initial.parent:
+            initial = initial.parent
+        path = QFileDialog.getExistingDirectory(self, "选择官方模型保存目录", str(initial))
+        if path:
+            self.download_target_edit.setText(path)
+
+    def _start_official_download(self) -> None:
+        if self._download_worker is not None:
+            return
+        row = self.catalog_table.currentRow()
+        if row < 0 or row >= len(OFFICIAL_MODEL_CATALOG):
+            QMessageBox.information(self, "官方模型", "请先在官方目录中选择一个模型。")
+            return
+        destination = self.download_target_edit.text().strip()
+        if not destination:
+            QMessageBox.warning(self, "保存目录", "请选择官方模型的保存目录。")
+            return
+
+        model = OFFICIAL_MODEL_CATALOG[row]
+        source = ModelSource(str(self.download_provider_combo.currentData()))
+        self.download_cancel_event = Event()
+        self._set_download_controls_busy(True)
+        self.download_progress.setRange(0, 100)
+        self.download_progress.setValue(0)
+        self.download_progress.setFormat("准备下载…")
+        self.download_status.setText(f"准备从 {SOURCE_LABELS[source]} 下载 {model.display_name}…")
+
+        def operation(progress):
+            return self.download_service.download(
+                model,
+                source,
+                destination,
+                progress,
+                self.download_cancel_event,
+            )
+
+        worker = OperationWorker(operation)
+        worker.signals.progress.connect(self._on_download_progress)
+        worker.signals.result.connect(self._on_official_downloaded)
+        worker.signals.error.connect(self._on_download_error)
+        worker.signals.finished.connect(self._on_download_finished)
+        self._download_worker = worker
+        self.thread_pool.start(worker)
+
+    def _cancel_official_download(self) -> None:
+        if self._download_worker is None:
+            return
+        self.download_cancel_event.set()
+        self.download_cancel_button.setEnabled(False)
+        self.download_status.setText("正在取消下载并清理临时文件…")
+
+    def _set_download_controls_busy(self, busy: bool) -> None:
+        self.catalog_table.setEnabled(not busy)
+        self.download_provider_combo.setEnabled(not busy)
+        self.download_target_edit.setEnabled(not busy)
+        self.download_browse_button.setEnabled(not busy)
+        self.download_button.setEnabled(not busy)
+        self.download_cancel_button.setEnabled(busy)
+
+    def _on_download_progress(self, value: int, message: str) -> None:
+        if value < 0:
+            self.download_progress.setRange(0, 0)
+            self.download_progress.setFormat("正在下载…")
+        else:
+            self.download_progress.setRange(0, 100)
+            self.download_progress.setValue(value)
+            self.download_progress.setFormat(f"{value}%")
+        self.download_status.setText(message)
+
+    @staticmethod
+    def _normalized_path(path: str) -> str:
+        try:
+            return str(Path(path).expanduser().resolve(strict=False)).casefold()
+        except OSError:
+            return str(Path(path).expanduser()).casefold()
+
+    def _on_official_downloaded(self, downloaded: DownloadedModel) -> None:
+        record = downloaded.record
+        normalized_path = self._normalized_path(record.path)
+        existing = next(
+            (
+                item
+                for item in self.database.list_models()
+                if item.model_type == record.model_type
+                and self._normalized_path(item.path) == normalized_path
+            ),
+            None,
+        )
+        if existing is not None:
+            record.id = existing.id
+            record.created_at = existing.created_at
+        self.database.save_model(record)
+        self.refresh_models()
+        for row in range(self.model_table.rowCount()):
+            if self.model_table.item(row, 0).data(Qt.ItemDataRole.UserRole) == record.id:
+                self.model_table.selectRow(row)
+                break
+
+        self.download_progress.setRange(0, 100)
+        self.download_progress.setValue(100)
+        action = "已找到完整模型并登记" if downloaded.reused_existing else "下载、校验并登记完成"
+        self.download_progress.setFormat("完成")
+        self.download_status.setText(f"{record.name} {action}：{record.path}")
+        QMessageBox.information(self, "官方模型", f"{record.name} {action}。\n\n{record.path}")
+
+    def _on_download_error(self, message: str) -> None:
+        self.download_progress.setRange(0, 100)
+        if self.download_cancel_event.is_set() or "取消" in message:
+            self.download_progress.setValue(0)
+            self.download_progress.setFormat("已取消")
+            self.download_status.setText("下载已取消，临时文件已清理。")
+            return
+        self.download_progress.setFormat("失败")
+        self.download_status.setText(message)
+        QMessageBox.warning(self, "官方模型下载失败", message)
+
+    def _on_download_finished(self) -> None:
+        self._download_worker = None
+        self._set_download_controls_busy(False)
 
     def refresh_models(self) -> None:
         models = self.database.list_models()
@@ -237,7 +410,7 @@ class ModelPage(QWidget):
                 name_item,
                 QTableWidgetItem(TYPE_LABELS[model.model_type]),
                 QTableWidgetItem(model.display_path),
-                QTableWidgetItem("本地目录"),
+                QTableWidgetItem(SOURCE_LABELS[model.source]),
                 QTableWidgetItem(model.validation_message),
             ]
             for column, item in enumerate(values):

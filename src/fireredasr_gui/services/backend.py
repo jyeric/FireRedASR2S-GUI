@@ -10,6 +10,7 @@ from fireredasr_gui.domain.tasks import TaskRecord, TaskResult
 
 
 ProgressCallback = Callable[[int, str], None]
+PartialCallback = Callable[[TaskResult], None]
 
 
 class BackendError(RuntimeError):
@@ -52,6 +53,7 @@ class InferenceBackend(Protocol):
         config: AppConfig,
         progress: ProgressCallback,
         cancel_event: Event,
+        partial: PartialCallback | None = None,
     ) -> TaskResult: ...
 
     def shutdown(self) -> None: ...

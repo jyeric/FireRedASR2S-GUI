@@ -173,6 +173,18 @@ class FireRedBackendTests(unittest.TestCase):
         self.assertFalse(mapped.lid_config.use_gpu)
         self.assertFalse(mapped.punc_config.use_gpu)
 
+    def test_partial_result_accumulates_asr_segments(self):
+        results = [
+            {"uttid": "file_s100_e500", "text": "你好", "confidence": 0.8, "timestamp": [["你", 0.0, 0.2]]},
+            {"uttid": "file_s700_e1200", "text": "世界", "confidence": 1.0},
+        ]
+        partial = FireRedBackend._partial_from_asr_results(results, 2.0)
+        self.assertEqual(partial.text, "你好世界")
+        self.assertEqual(len(partial.sentences), 2)
+        self.assertEqual(partial.vad_segments_ms, [[100, 500], [700, 1200]])
+        self.assertEqual(partial.words[0]["start_ms"], 100)
+        self.assertAlmostEqual(partial.confidence, 0.9)
+
 
 if __name__ == "__main__":
     unittest.main()

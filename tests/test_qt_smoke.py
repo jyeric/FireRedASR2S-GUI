@@ -86,10 +86,13 @@ class QtSmokeTests(unittest.TestCase):
         page = self.window.transcription_page
         page.add_files([source])
         self.assertEqual(len(page.tasks), 1)
+        seen_text = []
+        page.result_edit.textChanged.connect(lambda: seen_text.append(page.result_edit.toPlainText()))
         page.start_queue()
         self.assertTrue(self.wait_until(lambda: next(iter(page.tasks.values())).status == TaskStatus.COMPLETED))
         task = next(iter(page.tasks.values()))
         self.assertIn("qt-smoke", task.result.text)
+        self.assertTrue(any("部分演示结果" in text for text in seen_text), seen_text)
         self.assertTrue(self.database.get_task(task.id).result)
 
     def test_precision_control_is_prominent_and_persisted(self):

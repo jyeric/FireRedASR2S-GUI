@@ -9,7 +9,7 @@ from typing import Any
 
 from fireredasr_gui.domain.config import AppConfig
 from fireredasr_gui.domain.tasks import TaskRecord, TaskResult
-from fireredasr_gui.services.backend import BackendError, PipelineSelection, ProgressCallback
+from fireredasr_gui.services.backend import BackendError, PartialCallback, PipelineSelection, ProgressCallback
 
 
 def _runtime_info(backend, config: AppConfig) -> dict[str, Any]:
@@ -57,6 +57,9 @@ def _backend_worker(connection: Connection, engine_kind: str) -> None:
     def progress(value: int, message: str) -> None:
         connection.send(("progress", value, message))
 
+    def partial(result: TaskResult) -> None:
+        connection.send(("partial", result))
+
     try:
         while True:
             try:
@@ -70,7 +73,7 @@ def _backend_worker(connection: Connection, engine_kind: str) -> None:
                     connection.send(("result", _runtime_info(backend, config)))
                 elif command == "transcribe":
                     task, config = payload
-                    result = backend.transcribe(task, config, progress, Event())
+                    result = backend.transcribe(task, config, progress, Event(), partial)
                     connection.send(("result", result))
                 elif command == "shutdown":
                     backend.shutdown()
@@ -142,6 +145,7 @@ class ProcessFireRedBackend:
         payload: Any,
         progress: ProgressCallback,
         cancel_event: Event,
+        partial: PartialCallback | None = None,
     ) -> Any:
         if not self._process or not self._connection:
             raise BackendError("推理进程未启动。")
@@ -155,6 +159,9 @@ class ProcessFireRedBackend:
                 kind = message[0]
                 if kind == "progress":
                     progress(int(message[1]), str(message[2]))
+                elif kind == "partial":
+                    if partial is not None:
+                        partial(message[1])
                 elif kind == "result":
                     return message[1]
                 elif kind == "error":
@@ -191,11 +198,12 @@ class ProcessFireRedBackend:
         config: AppConfig,
         progress: ProgressCallback,
         cancel_event: Event,
+        partial: PartialCallback | None = None,
     ) -> TaskResult:
         with self._lock:
             if self._selection is None:
                 raise BackendError("请先加载真实 FireRedASR2S 流水线。")
-            result = self._request("transcribe", (task, config), progress, cancel_event)
+            result = self._request("transcribe", (task, config), progress, cancel_event, partial)
             if not isinstance(result, TaskResult):
                 raise BackendError("推理进程返回了无效结果。")
             return result
