@@ -7,6 +7,7 @@ name = "fireredasr2s-gui"
 version = "0.6.0"
 description = "Independent PySide6 desktop GUI for FireRedASR2S"
 readme = "README.md"
+license = { text = "Unlicense" }
 requires-python = ">=3.10"
 dependencies = [
     "PySide6-Essentials>=6.7,<7",

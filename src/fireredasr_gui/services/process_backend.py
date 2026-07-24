@@ -40,7 +40,7 @@ def _runtime_info(backend, config: AppConfig) -> dict[str, Any]:
     return info
 
 
-def _backend_worker(connection: Connection, engine_kind: str) -> None:
+def _backend_worker(connection: Connection, engine_kind: str, cancel_event) -> None:
     """Top-level spawn target; all model objects live only in this process."""
 
     if engine_kind == "real":
@@ -48,7 +48,7 @@ def _backend_worker(connection: Connection, engine_kind: str) -> None:
         backend = FireRedBackend()
     elif engine_kind == "test":
         from fireredasr_gui.services.mock_backend import MockBackend
-        backend = MockBackend(delay=0)
+        backend = MockBackend(delay=0.01)
     else:
         connection.send(("error", f"unknown engine kind: {engine_kind}", ""))
         connection.close()
@@ -69,11 +69,13 @@ def _backend_worker(connection: Connection, engine_kind: str) -> None:
             try:
                 if command == "load":
                     selection, config = payload
-                    backend.load_pipeline(selection, config, progress, Event())
+                    backend.load_pipeline(selection, config, progress, cancel_event)
                     connection.send(("result", _runtime_info(backend, config)))
                 elif command == "transcribe":
                     task, config = payload
-                    result = backend.transcribe(task, config, progress, Event(), partial)
+                    result = backend.transcribe(
+                        task, config, progress, cancel_event, partial
+                    )
                     connection.send(("result", result))
                 elif command == "shutdown":
                     backend.shutdown()
@@ -82,7 +84,8 @@ def _backend_worker(connection: Connection, engine_kind: str) -> None:
                 else:
                     raise BackendError(f"未知后端命令：{command}")
             except BaseException as exc:
-                connection.send(("error", str(exc) or exc.__class__.__name__, traceback.format_exc()))
+                detail = "" if isinstance(exc, BackendError) else traceback.format_exc()
+                connection.send(("error", str(exc) or exc.__class__.__name__, detail))
     finally:
         try:
             backend.shutdown()
@@ -104,6 +107,7 @@ class ProcessFireRedBackend:
         self._connection: Connection | None = None
         self._selection: PipelineSelection | None = None
         self._runtime_info: dict[str, Any] = {}
+        self._worker_cancel = None
         self._lock = RLock()
 
     @property
@@ -128,9 +132,10 @@ class ProcessFireRedBackend:
 
     def _start_worker(self) -> None:
         parent, child = self._context.Pipe(duplex=True)
+        worker_cancel = self._context.Event()
         process = self._context.Process(
             target=_backend_worker,
-            args=(child, self.engine_kind),
+            args=(child, self.engine_kind, worker_cancel),
             name="FireRedASR2S-Inference",
             daemon=True,
         )
@@ -138,6 +143,7 @@ class ProcessFireRedBackend:
         child.close()
         self._connection = parent
         self._process = process
+        self._worker_cancel = worker_cancel
 
     def _request(
         self,
@@ -149,11 +155,17 @@ class ProcessFireRedBackend:
     ) -> Any:
         if not self._process or not self._connection:
             raise BackendError("推理进程未启动。")
+        if cancel_event.is_set():
+            raise BackendError("操作已取消。")
+        self._worker_cancel.clear()
         self._connection.send((command, payload))
+        cancellation_sent = False
         while True:
-            if cancel_event.is_set():
-                self._stop_worker(force=True)
-                raise BackendError("操作已取消；推理进程已结束并释放模型。")
+            if cancel_event.is_set() and not cancellation_sent:
+                # Cancel only the active audio operation.  The process and its
+                # resident model remain available until explicit unloading.
+                self._worker_cancel.set()
+                cancellation_sent = True
             if self._connection.poll(0.1):
                 message = self._connection.recv()
                 kind = message[0]
@@ -226,6 +238,7 @@ class ProcessFireRedBackend:
         connection = self._connection
         self._process = None
         self._connection = None
+        self._worker_cancel = None
         self._selection = None
         self._runtime_info = {}
         if connection is not None:

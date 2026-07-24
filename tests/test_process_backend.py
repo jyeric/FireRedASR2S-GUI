@@ -1,5 +1,7 @@
 import os
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from threading import Event
@@ -55,6 +57,47 @@ class ProcessBackendTests(unittest.TestCase):
         with self.assertRaises(BackendError):
             self.backend.load_pipeline(self.selection, self.config, lambda *_: None, canceled)
         self.assertFalse(self.backend.is_worker_alive)
+
+    def test_cancel_transcription_keeps_loaded_model_worker(self):
+        self.backend.load_pipeline(
+            self.selection, self.config, lambda *_: None, Event()
+        )
+        original_pid = self.backend.worker_pid
+        canceled = Event()
+        errors = []
+
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "cancel.wav"
+            source.touch()
+
+            def transcribe():
+                try:
+                    self.backend.transcribe(
+                        TaskRecord(str(source)), self.config,
+                        lambda *_: None, canceled,
+                    )
+                except BackendError as exc:
+                    errors.append(str(exc))
+
+            thread = threading.Thread(target=transcribe)
+            thread.start()
+            time.sleep(0.04)
+            canceled.set()
+            thread.join(timeout=5)
+
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(errors)
+        self.assertTrue(self.backend.is_worker_alive)
+        self.assertEqual(self.backend.worker_pid, original_pid)
+        self.assertEqual(self.backend.loaded_pipeline, self.selection)
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "retry.wav"
+            source.touch()
+            result = self.backend.transcribe(
+                TaskRecord(str(source)), self.config,
+                lambda *_: None, Event(),
+            )
+        self.assertIn("retry", result.text)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,49 @@
 from __future__ import annotations
 
 
+def _check_kaldiio_binary_matrix(kaldiio) -> dict[str, object]:
+    """Verify that Kaldi binary headers are consumed in the frozen runtime."""
+
+    import struct
+    import tempfile
+    from pathlib import Path
+
+    # A 2x2 double matrix encoded in the same Kaldi binary format used by
+    # model cmvn.ark files: binary marker, DM token, dimensions, then values.
+    payload = (
+        b"\0BDM "
+        + b"\4"
+        + struct.pack("<i", 2)
+        + b"\4"
+        + struct.pack("<i", 2)
+        + struct.pack("<4d", 1.0, 2.0, 3.0, 4.0)
+    )
+    path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".ark", delete=False) as stream:
+            stream.write(payload)
+            path = Path(stream.name)
+        matrix = kaldiio.load_mat(str(path))
+    finally:
+        if path is not None:
+            path.unlink(missing_ok=True)
+
+    if matrix.shape != (2, 2) or matrix.tolist() != [[1.0, 2.0], [3.0, 4.0]]:
+        raise RuntimeError(
+            f"kaldiio binary matrix check returned unexpected data: "
+            f"shape={matrix.shape}, values={matrix.tolist()}"
+        )
+    return {
+        "format": "DM",
+        "shape": list(matrix.shape),
+        "dtype": str(matrix.dtype),
+    }
+
+
 def _write_runtime_check(output_path: str) -> int:
     import json
     import subprocess
+    import sys
     import traceback
     from pathlib import Path
 
@@ -11,6 +51,13 @@ def _write_runtime_check(output_path: str) -> int:
     checks = report["checks"]
     assert isinstance(checks, dict)
     try:
+        checks["python"] = {"optimize": sys.flags.optimize}
+        if sys.flags.optimize != 0:
+            raise RuntimeError(
+                "Python optimization must be disabled because kaldiio 2.18.0 "
+                "cannot read Kaldi binary matrices under optimized execution"
+            )
+
         import huggingface_hub
         import kaldi_native_fbank
         import kaldiio
@@ -42,6 +89,7 @@ def _write_runtime_check(output_path: str) -> int:
             "kaldiio": getattr(kaldiio, "__version__", "available"),
             "kaldi_native_fbank": getattr(kaldi_native_fbank, "__version__", "available"),
         }
+        checks["kaldi_binary_matrix"] = _check_kaldiio_binary_matrix(kaldiio)
         environment = FireRedBackend.environment_info()
         checks["fireredasr2s"] = environment
         if not environment.get("available"):

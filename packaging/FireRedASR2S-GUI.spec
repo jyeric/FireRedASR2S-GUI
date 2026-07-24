@@ -32,6 +32,17 @@ for pattern in ("avcodec-*.dll", "avdevice-*.dll", "avfilter-*.dll", "avformat-*
     ffmpeg_binaries.extend((str(path), ".") for path in ffmpeg_path.parent.glob(pattern))
 
 datas = collect_data_files("fireredasr_gui")
+gui_license = GUI_ROOT / "LICENSE"
+fireredasr_license = REPO_ROOT / "LICENSE"
+third_party_notices = GUI_ROOT / "THIRD_PARTY_NOTICES.md"
+for required_license in (gui_license, fireredasr_license, third_party_notices):
+    if not required_license.is_file():
+        raise SystemExit(f"Required license file is missing: {required_license}")
+datas.extend([
+    (str(gui_license), "licenses/FireRedASR2S-GUI"),
+    (str(fireredasr_license), "licenses/FireRedASR2S"),
+    (str(third_party_notices), "licenses"),
+])
 ffmpeg_license = ffmpeg_path.parent.parent / "LICENSE.txt"
 if ffmpeg_license.is_file():
     datas.append((str(ffmpeg_license), "licenses"))
@@ -81,7 +92,10 @@ a = Analysis(
         "fireredasr_gui.services.mock_backend",
     ],
     noarchive=False,
-    optimize=1,
+    # kaldiio 2.18.0 consumes parts of the binary matrix header inside
+    # assert expressions. Python optimization removes those reads and makes
+    # valid cmvn.ark files fail with "Unexpected format: \0BDM".
+    optimize=0,
 )
 
 pyz = PYZ(a.pure)

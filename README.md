@@ -1,130 +1,315 @@
 # FireRedASR2S GUI
 
-FireRedASR2S GUI 是位于上游仓库内部、但采用独立 Git 历史管理的 Windows 桌面子项目。当前版本通过独立推理进程连接本地 FireRedASR2S Python API。
+FireRedASR2S GUI 是一个独立 Git 仓库管理的 Windows 桌面应用，使用
+PySide6/Qt Widgets 提供模型管理、音视频转写、任务队列、历史记录和多格式导出。
+推理运行在独立子进程中，模型加载后会持续复用，卸载模型或退出程序时由操作系统
+完整回收 CPU 内存和 CUDA 显存。
 
-## 当前状态
+本 GUI **不能只配合官方原版 FireRedASR2S 源码运行**。它依赖
+[`jyeric/FireRedASR2S`](https://github.com/jyeric/FireRedASR2S) 中的修改，包括：
 
-- GUI 框架：PySide6 / Qt Widgets。
-- 当前后端：FireRedASR2S 独立推理进程；直到点击加载时才导入 Torch 并读取模型。
-- 模型来源：可以登记和校验本地 AED、LLM、VAD、LID、Punc 目录，也可从 ModelScope 或 Hugging Face 下载官方模型。
-- 任务能力：拖拽或批量添加常见音视频、顺序队列、进度、取消、结果编辑、历史与导出。
-- 参数能力：覆盖官方 `fireredasr2s_cli.py` 的系统参数，并补充 `speech2text.py` 的 LLM 参数。
-- 数据位置：默认使用 `%LOCALAPPDATA%\FireRedASR2S-GUI`，可通过 `FIREREDASR_GUI_DATA_DIR` 覆盖。
+- 有界长音频滑动缓存：600 秒核心窗，前后各 30 秒 VAD 上下文；
+- 相邻窗口复用重叠 PCM，只读取和上传新的尾部；
+- Torch/CUDA 原生 Kaldi-compatible FBank 和 CMVN；
+- ASR、VAD、LID 复用 GPU 音频切片；
+- BF16 时间戳对齐兼容、LID 半精度稳定性和 Punc FP16；
+- LID 结果按 `uttid` 对齐，异常时不丢失 ASR 片段。
 
-没有模型权重时仍可启动 GUI、登记模型、查看历史和配置官方下载；执行转写前必须加载有效的 FireRedASR2S 模型流水线。
+## 功能
 
-## 目录结构
+- 支持 WAV、MP3、FLAC、M4A、AAC、OGG、WMA、MP4、MKV、MOV、AVI 和 WebM；
+- 使用 FFmpeg 转换为 FireRedASR2S 所需的 16 kHz、16-bit、单声道 PCM WAV；
+- 支持 FireRedASR2-AED、FireRedASR2-LLM、FireRedVAD、FireRedLID 和 FireRedPunc；
+- 支持本地模型登记，以及从 ModelScope/Hugging Face 下载官方模型；
+- 支持 FP32、FP16、BF16 和自动半精度；
+- 支持任务取消且不卸载已经驻留的模型；
+- 支持 TXT、SRT、ASS、JSON、JSONL 和 TextGrid 导出；
+- 使用 SQLite 保存配置、模型记录、任务历史和转写结果。
+
+## 仓库布局
+
+两个仓库必须采用下面的父子目录布局：
 
 ```text
-GUI/
-├─ src/fireredasr_gui/
-│  ├─ domain/          # 配置、模型和任务数据结构
-│  ├─ infrastructure/  # SQLite、设置及用户数据路径
-│  ├─ services/        # 推理进程、模型下载、校验与导出
-│  └─ ui/              # PySide6 主窗口和四个页面
-├─ tests/              # 不依赖 PySide6/Torch 的标准库测试
-├─ packaging/          # PyInstaller 运行时钩子、版本信息和 spec
-├─ build_binary.ps1    # Windows onedir 发布包构建脚本
-├─ run_gui.ps1
-└─ run_tests.ps1
+fireredasr/
+├─ fireredasr2s/                 # 修改版 FireRedASR2S Python 包
+├─ assets/
+├─ pretrained_models/
+├─ requirements.txt
+├─ .venv/
+└─ GUI/                          # 本仓库
+   ├─ src/fireredasr_gui/
+   ├─ tests/
+   ├─ packaging/
+   ├─ run_gui.ps1
+   └─ run_tests.ps1
 ```
 
-## 共享环境
+GUI 的启动、测试和打包脚本会把父目录作为 FireRedASR2S 源码根目录，并默认使用
+父目录中的 `.venv`。如果把两个仓库放在互不相关的目录，内置脚本将无法找到修改版
+FireRedASR2S。
 
-项目固定复用父目录的 `.venv`：
+## 环境要求
+
+当前经过验证的源码运行环境：
+
+- Windows 10/11 x64；
+- Python 3.10.11；
+- NVIDIA GPU 和 CUDA 11.8 兼容驱动，或使用 CPU 模式；
+- PyTorch 2.1.0+cu118；
+- torchaudio 2.1.0+cu118；
+- Transformers 4.51.3；
+- PySide6 Essentials / Qt 6.11.1；
+- FFmpeg，可通过 `ffmpeg -version` 在终端找到。
+
+CPU 模式可以启动和推理，但大型 AED/LLM 模型会非常慢。使用 CUDA 前请先确认：
 
 ```powershell
-F:\project\fireredasr\.venv\Scripts\python.exe
+nvidia-smi
+ffmpeg -version
 ```
 
-本项目的启动脚本不会运行 pip。PySide6 Essentials 与 Torch、FireRedASR2S 共用父目录 `.venv`；启动脚本会将父仓库与 GUI 源码加入模块路径：
+## 从零搭建源码环境
+
+### 1. 通过 SSH 检出两个仓库
 
 ```powershell
-.\run_gui.ps1
+git clone git@github.com:jyeric/FireRedASR2S.git fireredasr
+git clone git@github.com:jyeric/FireRedASR2S-GUI.git fireredasr\GUI
+Set-Location fireredasr
 ```
 
-如果 PySide6 尚未安装，脚本只给出错误并退出。当前验证环境为 Python 3.10、PyTorch 2.1.0+cu118、CUDA 可用、PySide6/Qt 6.11.1。
-
-### Windows 二进制发布
-
-正式发布版只保留 FireRedASR2S 本地推理主题，不包含测试后端或模型权重。构建前需要在共享 `.venv` 中准备 PyInstaller，并确保 `ffmpeg` 在 PATH 中：
+如果尚未配置 GitHub SSH 密钥，可先验证：
 
 ```powershell
-F:\project\fireredasr\.venv\Scripts\python.exe -m pip install "pyinstaller>=6,<7"
-.\build_binary.ps1 -DistRoot D:\FireRedASR2S-GUI-Release -WorkRoot D:\FireRedASR2S-GUI-build
+ssh -T git@github.com
 ```
 
-脚本生成 PyInstaller `onedir` 目录，保留 `FireRedASR2S-GUI.exe` 与 `_internal`；不会把 `pretrained_models`、`.pth.tar` 或 `.safetensors` 打进包。构建末尾会运行 `--runtime-check`，验证 Torch、FireRedASR2S、Qwen2/BERT、ModelScope、Hugging Face 和内置 FFmpeg 均可导入。
-
-如果需要安装向导，可在 onedir 发布目录生成 MSI：
+### 2. 创建共享虚拟环境
 
 ```powershell
-.\build_installer.ps1 -ReleaseRoot D:\FireRedASR2S-GUI-Release\FireRedASR2S-GUI -OutputRoot D:\FireRedASR2S-GUI-Installer
+py -3.10 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip setuptools wheel
 ```
 
-MSI 与同目录的 `data*.cab` 组成完整安装包；安装程序提供安装目录选择、开始菜单/桌面快捷方式和卸载入口。所有分卷必须保持同目录，`INSTALLER-SHA256.txt` 可用于校验完整性。
+如果 PowerShell 禁止执行激活脚本，可以不激活环境，后续直接使用
+`.\.venv\Scripts\python.exe`。
 
-## 页面说明
+### 3. 安装 FireRedASR2S 运行依赖
 
-### 模型
+仓库根目录的 `requirements.txt` 是当前 GUI 验证过的 CUDA 11.8 组合：
 
-软件启动后默认显示模型页。本地模型记录保存在 GUI 的 SQLite 中。添加模型时仅检查官方加载代码所需的文件和目录，不调用 `torch.load`。
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
 
-官方模型区可选择 ModelScope（中国大陆推荐）或 Hugging Face，并可自定义保存目录。下载在后台进程中进行，界面会持续显示已接收文件数和容量；点击“取消下载”会结束下载进程并清理临时目录。只有目录结构校验通过后，临时目录才会原子改名并自动登记到模型列表，因此中断或损坏的下载不会被识别为可加载模型。该功能复用共享环境中的 `modelscope` / `huggingface_hub` Python API；所选来源缺少对应包时会显示明确提示，不会自动执行 pip。
+CPU-only 环境应按照 PyTorch 官方说明先安装匹配的 CPU 版 `torch/torchaudio`，
+然后安装 `requirements.txt` 中的其余依赖，避免再次覆盖 PyTorch。
 
-- AED：`cmvn.ark`、`model.pth.tar`、`dict.txt`、`train_bpe1000.model`
-- LLM：AED 公共文件之外，检查 `asr_encoder.pth.tar` 和 `Qwen2-7B-Instruct` 的配置、分词器、权重
-- VAD/LID/Punc：按各自官方加载入口检查必要文件
+### 4. 安装 GUI 和模型下载依赖
 
-设置中启用 VAD、LID 或 Punc 后，加载流水线时必须选择对应模型。加载完成后，所选流水线会驻留在独立推理进程中，后续任务持续复用。手动卸载、切换或退出时会结束该进程，由操作系统完整回收 Torch 的 RAM、CUDA 上下文和分配器缓存。
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e .\GUI
+.\.venv\Scripts\python.exe -m pip install modelscope huggingface_hub
+```
 
-当前仓库已具备完整真实测试组合：
+真实 LLM 模型还会使用 `peft`；它已包含在根目录 `requirements.txt` 中。
 
-- ASR：`pretrained_models/FireRedASR2-AED`
-- VAD：`pretrained_models/FireRedVAD/VAD`
-- LID：`pretrained_models/FireRedLID`
-- Punc：`pretrained_models/FireRedPunc`
+### 5. 验证关键导入
 
-在 8 GB 显存设备上，建议 AED 使用半精度并让 LID/Punc 使用 CPU，避免辅助模型与 AED 同时占满显存。
+```powershell
+.\.venv\Scripts\python.exe -c "import torch, torchaudio, transformers, PySide6; import fireredasr2s; print(torch.__version__, torch.cuda.is_available())"
+```
 
-“自动”设备模式在显存低于 12 GB 时会自动把 LID/Punc 放到 CPU，只让 ASR/VAD 使用 GPU；选择明确的 CUDA 模式才会按高级设置尝试把所有已勾选模块放入 GPU。
+期望输出 PyTorch 版本，并在 CUDA 环境中显示 `True`。
 
-模型页会突出显示 ASR 精度，可明确选择 FP32、FP16、BF16，或选择“自动半精度”。自动模式与官方实现一致：GPU 支持 BF16 时优先 BF16，否则使用 FP16；CPU 模式会回退到 FP32。精度只改变 ASR 模型的 CUDA 表示，VAD/LID/Punc 和模型加载阶段的 CPU 内存不随之减半。模型页使用响应式纵向滚动布局，在非最大化或最小支持窗口尺寸下会滚动内容，不会再压扁精度说明、模型表格或下载区域。
+## 模型准备
 
-### 转写任务
+可以在 GUI 的“模型”页面从 ModelScope 或 Hugging Face 下载，也可以手工放置：
 
-支持文件对话框、文件夹递归扫描和拖拽。受支持的扩展名包括 WAV、MP3、FLAC、M4A、AAC、OGG、WMA、MP4、MKV、MOV、AVI 和 WebM。真实后端调用系统 ffmpeg，将输入转换到临时的 16kHz、16-bit、单声道 PCM WAV；临时文件在单项任务结束后清理。
+```text
+pretrained_models/
+├─ FireRedASR2-AED/
+│  ├─ cmvn.ark
+│  ├─ model.pth.tar
+│  ├─ dict.txt
+│  └─ train_bpe1000.model
+├─ FireRedVAD/
+│  └─ VAD/
+├─ FireRedLID/
+└─ FireRedPunc/
+```
 
-任务按表格顺序串行执行，避免多个模型任务同时争用显存。每当后端完成一个 ASR 句段批次，独立进程会立即通过 IPC 推送部分文本、句段和实际音频位置进度，前端实时刷新；LID、标点和最终格式会在任务完成时替换为完整结果。顶部工具栏提供醒目的“导出选中结果…”按钮，可以把结果导出为 TXT、SRT、ASS、JSON、JSONL 和 TextGrid；实际启用格式由设置页决定，目录选择器默认从设置的输出目录打开。
+LLM 模型除 AED 公共文件外，还需要 `asr_encoder.pth.tar` 和完整的
+`Qwen2-7B-Instruct` 配置、分词器及权重。模型权重不会提交到 Git，也不会进入
+PyInstaller/MSI 发布包。
 
-### 任务历史
+启用 VAD、LID 或 Punc 后，加载流水线时必须选择对应模型。低于 12 GB 显存时：
 
-任务创建后立即进入 SQLite。程序启动时，数据库中遗留的 `running` 任务会变为 `interrupted`。历史页可以搜索、按状态过滤、查看、删除，或将源文件重新加入当前队列。选中含结果的历史记录后，可查看文本摘要和句段时间轴，也可直接使用 SQLite 中保存的结果再次导出，无需重新转写或依赖源文件仍然存在。
+- “自动”设备模式会把 LID/Punc 放到 CPU，仅让 ASR/VAD 使用 GPU；
+- 明确选择 CUDA 且使用非 FP32 ASR 时，LID/Punc 会使用 FP16；
+- 建议 ASR 批大小从 1 开始逐步测试。
 
-### 设置
+## 从源码运行
 
-基础区直接显示设备、模型类型和 ASR 目录。高级区折叠包含全部参数，并按照 ASR 通用、AED、外部 LM、LLM、模块开关、VAD、LID、Punc 和输入输出分组。AED/LLM 专属字段会随模型类型启用或禁用。设置滚动区与主页面统一使用浅色背景；布尔参数使用带边框、蓝色选中态和白色勾号的高对比度复选框。
+在 FireRedASR2S 根目录执行：
+
+```powershell
+.\GUI\run_gui.ps1
+```
+
+脚本执行以下操作：
+
+1. 使用父目录 `.venv`；
+2. 将 `GUI/src` 和 FireRedASR2S 根目录加入 `PYTHONPATH`；
+3. 验证 PySide6；
+4. 运行 `python -m fireredasr_gui`。
+
+也可以手工启动：
+
+```powershell
+$env:PYTHONPATH = "$PWD\GUI\src;$PWD"
+.\.venv\Scripts\python.exe -m fireredasr_gui
+```
+
+用户数据默认写入：
+
+```text
+%LOCALAPPDATA%\FireRedASR2S-GUI
+```
+
+可临时指定其他目录：
+
+```powershell
+$env:FIREREDASR_GUI_DATA_DIR = "D:\FireRedASR2S-GUI-Data"
+.\GUI\run_gui.ps1
+```
+
+## 长音频与 GPU 数据路径
+
+输入首先由 FFmpeg 转换为临时 PCM WAV。启用 VAD 时，核心流水线维护：
+
+- 600 秒核心窗口；
+- 前后各 30 秒上下文；
+- 最大约 660 秒的 int16 CPU/GPU 音频缓存；
+- 相邻窗口复用约 60 秒重叠区；
+- 后台预读取新的尾部。
+
+跨越 600 秒边界的语音在相邻分析窗中都可见，但根据语音段中点只归属一个核心窗，
+因此完整转写一次。ASR、VAD 和 LID 直接使用缓存张量的切片，GPU FBank/CMVN
+不会为相同音频重复计算或往返上传。
 
 ## 测试
 
-默认测试包含领域、持久化、真实后端参数映射和离屏 Qt 主窗口/队列测试：
+运行不加载真实大模型的完整测试：
 
 ```powershell
-.\run_tests.ps1
+.\GUI\run_tests.ps1
 ```
 
-测试覆盖参数默认值与范围、任务状态机、模型目录校验、SQLite 中断恢复、设置持久化、六种导出格式、后端路由和 Qt 界面。实际加载 4.7 GB AED 权重的集成测试默认跳过，需要显式执行：
+测试包含：
+
+- 配置、任务状态、SQLite 和导出；
+- Qt 离屏界面；
+- 后端进程加载、取消和卸载；
+- 滑动窗口边界与磁盘读取复用；
+- CPU/GPU FBank 一致性和缓存生命周期；
+- LID/beam-search 半精度稳定性；
+- PyInstaller 运行时和 MSI 结构。
+
+运行真实模型集成测试：
 
 ```powershell
 $env:FIREREDASR_RUN_INTEGRATION = "1"
-.\run_tests.ps1
+.\GUI\run_tests.ps1
+Remove-Item Env:FIREREDASR_RUN_INTEGRATION
 ```
 
-## 真实后端接入约定
+真实测试会加载本地权重，并可能占用大量 RAM/显存。
 
-真实实现位于 `FireRedBackend`，遵守以下行为：
+## 构建 Windows onedir 发布包
 
-1. `load_pipeline` 在后台线程中延迟导入 FireRedASR2S，并让模型常驻内存。
-2. `transcribe` 将 `AppConfig` 映射为官方各 Config，统一 AED/LLM 的可空时间戳和置信度。
-3. 通过回调报告进度，通过 `Event` 协作取消，不能从工作线程操作 Qt 控件。
-4. 不改变现有页面、数据库和任务结果契约。
+安装构建工具并确认 FFmpeg 在 PATH：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install "pyinstaller>=6,<7"
+Set-Location GUI
+.\build_binary.ps1 `
+  -DistRoot D:\FireRedASR2S-GUI-Release `
+  -WorkRoot D:\FireRedASR2S-GUI-build
+```
+
+构建脚本会：
+
+- 生成 `FireRedASR2S-GUI.exe` 和 `_internal`；
+- 收集修改版 FireRedASR2S、Torch、Transformers、Qt 和 FFmpeg；
+- 排除模型权重；
+- 禁止 Python 优化，避免 kaldiio 二进制矩阵读取失效；
+- 执行 `--runtime-check`；
+- 附带 GUI Unlicense、FireRedASR2S Apache-2.0 和第三方声明；
+- 生成 SHA256 与构建信息。
+
+## 构建 MSI
+
+先生成 onedir，再执行：
+
+```powershell
+.\build_installer.ps1 `
+  -ReleaseRoot D:\FireRedASR2S-GUI-Release\FireRedASR2S-GUI `
+  -OutputRoot D:\FireRedASR2S-GUI-Installer
+```
+
+MSI 和同目录下的 `data*.cab` 共同组成安装包，不能只分发 MSI。输出目录还包含
+`INSTALLER-SHA256.txt`，用于校验所有分卷。
+
+## 常见问题
+
+### `ModuleNotFoundError: fireredasr2s`
+
+确认 GUI 位于修改版 FireRedASR2S 的 `GUI/` 子目录，并从父目录执行
+`.\GUI\run_gui.ps1`。
+
+### `PySide6 is not installed`
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e .\GUI
+```
+
+### 找不到 FFmpeg
+
+把 `ffmpeg.exe` 所在目录加入 PATH，重新打开 PowerShell 后运行：
+
+```powershell
+ffmpeg -version
+```
+
+### CUDA 不可用
+
+检查 NVIDIA 驱动、PyTorch CUDA 构建和驱动支持的 CUDA 版本：
+
+```powershell
+nvidia-smi
+.\.venv\Scripts\python.exe -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"
+```
+
+### 8 GB GPU 显存不足
+
+优先使用自动半精度、ASR 批大小 1，并让自动设备模式把 LID/Punc 放到 CPU。
+四个模型全部以 FP32 常驻时，权重本身就可能超过 8 GB。
+
+## 许可证
+
+GUI 项目自身代码使用根目录 `LICENSE` 中的
+[The Unlicense](https://unlicense.org/)。这不改变任何第三方组件的许可证。
+
+修改版 FireRedASR2S 继续使用 Apache License 2.0。源码和二进制发布中的归属、
+修改声明及第三方许可关系见 `THIRD_PARTY_NOTICES.md`。打包产物会同时包含：
+
+```text
+LICENSE
+THIRD_PARTY_NOTICES.md
+licenses/FireRedASR2S-Apache-2.0.txt
+```
+
+其他打包依赖继续受其各自许可证约束。

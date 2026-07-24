@@ -12,4 +12,8 @@
 
 使用 CUDA 推理仍需要兼容当前 PyTorch CUDA 版本的 NVIDIA 驱动。首次加载大型模型可能需要较长时间和较高内存峰值。
 
-FFmpeg 的许可文本位于 `_internal\licenses`。
+GUI 自身使用 The Unlicense；修改版 FireRedASR2S 继续使用 Apache License 2.0。
+GUI 许可证位于发布目录的 `LICENSE`，第三方声明位于
+`THIRD_PARTY_NOTICES.md`，FireRedASR2S 的完整许可证位于
+`licenses\FireRedASR2S-Apache-2.0.txt`。FFmpeg 等组件的许可文本位于
+`_internal\licenses`。

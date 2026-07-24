@@ -154,6 +154,27 @@ class FireRedBackendTests(unittest.TestCase):
         self.assertFalse(mapped.lid_config.use_gpu)
         self.assertFalse(mapped.punc_config.use_gpu)
 
+    def test_explicit_cuda_keeps_aux_models_on_8gb_gpu_in_half_precision(self):
+        selection = self._selection()
+        config = AppConfig(
+            compute_device="cuda",
+            asr_precision="auto",
+            asr_use_half=True,
+            lid_use_gpu=True,
+            punc_use_gpu=True,
+        )
+        properties = SimpleNamespace(total_memory=8 * 1024**3)
+        with patch("torch.cuda.is_available", return_value=True), patch(
+            "torch.cuda.get_device_properties", return_value=properties
+        ):
+            mapped = FireRedBackend.build_system_config(selection, config)
+        self.assertTrue(mapped.asr_config.use_gpu)
+        self.assertTrue(mapped.vad_config.use_gpu)
+        self.assertTrue(mapped.lid_config.use_gpu)
+        self.assertTrue(mapped.lid_config.use_half)
+        self.assertTrue(mapped.punc_config.use_gpu)
+        self.assertTrue(mapped.punc_config.use_half)
+
     def test_partial_result_accumulates_asr_segments(self):
         results = [
             {"uttid": "file_s100_e500", "text": "你好", "confidence": 0.8, "timestamp": [["你", 0.0, 0.2]]},

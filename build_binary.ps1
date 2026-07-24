@@ -50,6 +50,11 @@ if (Test-Path -LiteralPath (Join-Path $release "pretrained_models")) {
 }
 
 Copy-Item -LiteralPath (Join-Path $guiRoot "BINARY_README.md") -Destination (Join-Path $release "README.md") -Force
+$licenseRoot = Join-Path $release "licenses"
+New-Item -ItemType Directory -Force -Path $licenseRoot | Out-Null
+Copy-Item -LiteralPath (Join-Path $guiRoot "LICENSE") -Destination (Join-Path $release "LICENSE") -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot "LICENSE") -Destination (Join-Path $licenseRoot "FireRedASR2S-Apache-2.0.txt") -Force
+Copy-Item -LiteralPath (Join-Path $guiRoot "THIRD_PARTY_NOTICES.md") -Destination (Join-Path $release "THIRD_PARTY_NOTICES.md") -Force
 $runtimeReport = Join-Path $release "RUNTIME-CHECK.json"
 $runtimeArguments = "--runtime-check `"$runtimeReport`""
 $runtimeProcess = Start-Process -FilePath $executable -ArgumentList $runtimeArguments -WindowStyle Hidden -PassThru -Wait

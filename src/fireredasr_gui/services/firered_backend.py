@@ -91,11 +91,15 @@ class FireRedBackend:
         lid_gpu = cls._use_gpu(config.lid_use_gpu, config.compute_device, cuda_available)
         punc_gpu = cls._use_gpu(config.punc_use_gpu, config.compute_device, cuda_available)
 
+        total_vram = (
+            torch.cuda.get_device_properties(0).total_memory
+            if cuda_available else 0
+        )
+
         # LID alone is ~3.3 GB in FP32. In automatic mode, keep large
         # auxiliary models on CPU on sub-12-GB GPUs so ASR precision has a
         # predictable effect and the full pipeline does not OOM.
         if config.compute_device == "auto" and cuda_available:
-            total_vram = torch.cuda.get_device_properties(0).total_memory
             if total_vram < 12 * 1024**3:
                 lid_gpu = False
                 punc_gpu = False
@@ -103,6 +107,14 @@ class FireRedBackend:
         precision = cls._effective_precision(config)
         if precision == "bf16" and asr_gpu and not torch.cuda.is_bf16_supported():
             raise BackendError("当前 GPU/PyTorch 不支持 BF16，请选择 FP16、FP32 或自动。")
+
+        # Explicit CUDA mode can keep all selected modules resident on an
+        # 8-GB device only if the large auxiliary checkpoints do not remain
+        # in FP32. Reduced ASR precision also opts auxiliaries into FP16.
+        auxiliary_half = bool(
+            cuda_available
+            and (precision != "fp32" or total_vram < 12 * 1024**3)
+        )
 
         asr_config = FireRedAsr2Config(
             use_gpu=asr_gpu,
@@ -133,9 +145,13 @@ class FireRedBackend:
             extend_speech_frame=config.extend_speech_frame,
             chunk_max_frame=config.vad_chunk_max_frame,
         )
-        lid_config = FireRedLidConfig(use_gpu=lid_gpu, use_half=False)
+        lid_config = FireRedLidConfig(
+            use_gpu=lid_gpu,
+            use_half=lid_gpu and auxiliary_half,
+        )
         punc_config = FireRedPuncConfig(
             use_gpu=punc_gpu,
+            use_half=punc_gpu and auxiliary_half,
             sentence_max_length=config.punc_sentence_max_length,
         )
         return FireRedAsr2SystemConfig(

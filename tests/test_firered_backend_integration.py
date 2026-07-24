@@ -15,6 +15,27 @@ RUN_INTEGRATION = os.environ.get("FIREREDASR_RUN_INTEGRATION") == "1"
 
 @unittest.skipUnless(RUN_INTEGRATION, "set FIREREDASR_RUN_INTEGRATION=1 to load real weights")
 class FireRedBackendIntegrationTests(unittest.TestCase):
+    @staticmethod
+    def _full_selection(root: Path) -> PipelineSelection:
+        return PipelineSelection(
+            asr=ModelRecord(
+                "FireRedASR2-AED", ModelType.AED,
+                str(root / "pretrained_models" / "FireRedASR2-AED"),
+            ),
+            vad=ModelRecord(
+                "FireRedVAD", ModelType.VAD,
+                str(root / "pretrained_models" / "FireRedVAD" / "VAD"),
+            ),
+            lid=ModelRecord(
+                "FireRedLID", ModelType.LID,
+                str(root / "pretrained_models" / "FireRedLID"),
+            ),
+            punc=ModelRecord(
+                "FireRedPunc", ModelType.PUNC,
+                str(root / "pretrained_models" / "FireRedPunc"),
+            ),
+        )
+
     def test_fp16_uses_materially_less_asr_cuda_memory_than_fp32(self):
         root = Path(__file__).resolve().parents[2]
         aed_dir = root / "pretrained_models" / "FireRedASR2-AED"
@@ -114,6 +135,41 @@ class FireRedBackendIntegrationTests(unittest.TestCase):
         self.assertTrue(partials)
         self.assertIn("你好世界", partials[-1].text)
         self.assertTrue(any(20 < value < 95 for value in transcribe_progress), transcribe_progress)
+
+    def test_real_full_pipeline_all_cuda_on_8gb_profile(self):
+        root = Path(__file__).resolve().parents[2]
+        selection = self._full_selection(root)
+        config = AppConfig(
+            compute_device="cuda",
+            asr_precision="auto",
+            asr_use_half=True,
+            enable_vad=True,
+            enable_lid=True,
+            enable_punc=True,
+            vad_use_gpu=True,
+            lid_use_gpu=True,
+            punc_use_gpu=True,
+            return_timestamp=True,
+        )
+        backend = ProcessFireRedBackend()
+        try:
+            backend.load_pipeline(selection, config, lambda *_: None, Event())
+            self.assertEqual(
+                backend.runtime_info["devices"],
+                {"ASR": "GPU", "VAD": "GPU", "LID": "GPU", "Punc": "GPU"},
+            )
+            result = backend.transcribe(
+                TaskRecord(str(root / "assets" / "hello_zh.wav")),
+                config,
+                lambda *_: None,
+                Event(),
+            )
+        finally:
+            backend.shutdown()
+
+        self.assertIn("你好", result.text)
+        self.assertEqual(result.language, "zh mandarin")
+        self.assertTrue(result.words)
 
 
 if __name__ == "__main__":
